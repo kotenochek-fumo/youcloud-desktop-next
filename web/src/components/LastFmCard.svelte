@@ -167,6 +167,30 @@
 </section>
 
 <style>
+  /* The card's own shell: every card of Settings draws it in its own scoped styles, and without it
+     this one sat on the page with no glass, no padding and no corners — its fields ran into the
+     card next to it. */
+  .card {
+    border-radius: var(--r-2xl);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+  }
+  .card > .row-actions {
+    margin-top: auto;
+  }
+  .title {
+    font-size: 22px;
+  }
+  .lead {
+    margin: 6px 0 12px;
+    font-size: 14px;
+  }
+  .row-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 20px;
+  }
   .row {
     display: flex;
     align-items: center;
@@ -182,6 +206,16 @@
   .keys input {
     flex: 1 1 200px;
     min-width: 0;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--outline-variant);
+    background: transparent;
+    outline: none;
+    font-size: 13px;
+  }
+  .keys input:focus {
+    border-color: var(--primary);
   }
   .err {
     color: var(--error);

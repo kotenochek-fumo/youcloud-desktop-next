@@ -70,7 +70,9 @@
   const spotifyNativeHint = $derived(
     !spotifyNativeOn
       ? tr('Звук Spotify подбирается через другие сервисы')
-      : spotifyNativeStatus?.tier === 'free'
+      : spotifyNativeStatus && !spotifyNativeStatus.signedIn
+        ? tr('В этом приложении нет входа в Spotify — звук подбирается через другие сервисы')
+        : spotifyNativeStatus?.tier === 'free'
         ? tr('В этом аккаунте Spotify не отдаёт звук приложению — он играет через другие сервисы')
         : spotifyNativeStatus?.tier === 'premium'
           ? tr('Звук берётся из Spotify и играет здесь же')

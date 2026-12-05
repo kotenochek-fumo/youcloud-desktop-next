@@ -6,7 +6,7 @@
 import { tr } from './i18n.svelte'
 import { accounts, setAppleMusic, setSoundCloud, setSpotify, setTidal, setYandex } from './accounts.svelte'
 import type { Service } from './catalog'
-import { appleMusicSupported, extension, extensionCall, onAppleMusicToken, onHostEvent, onSpotifyToken, onTidalCode, onToken, spotifySupported, tidalSignIn, type SpotifyTokenPayload } from './extension'
+import { appleMusicSupported, extension, extensionCall, onAppleMusicToken, onExtension, onHostEvent, onSpotifyToken, onTidalCode, onToken, spotifySupported, tidalSignIn, type SpotifyTokenPayload } from './extension'
 import { invalidateServiceHomeCache, liveYtAccountKey, markYtAccountResolved } from './homeCache'
 import * as applemusic from './services/applemusic'
 import * as soundcloud from './services/soundcloud'
@@ -176,17 +176,25 @@ export async function refreshYouTube() {
 }
 refreshYouTube()
 
+// The bridge answers later than this module loads: the app marks the page at once, but its hello —
+// and with it the answer about this browser's YouTube session — arrives when the app is up. Without
+// this, a cold start leaves "not signed in on YouTube" remembered for the whole visit, and a Spotify
+// track then reads as "connect YouTube Music, SoundCloud or Yandex" when all three are connected.
+onExtension(() => void refreshYouTube())
+
 // As the app does coming back to the foreground: a lapsed SoundCloud session is renewed before a
 // tap depends on it, checked at most every 15 minutes.
-const SC_CHECK_INTERVAL_MS = 15 * 60_000
+const SESSION_CHECK_INTERVAL_MS = 15 * 60_000
 let scCheckedAt = 0
+let spCheckedAt = 0
 function checkSoundCloud() {
-  if (!accounts.sc || Date.now() - scCheckedAt < SC_CHECK_INTERVAL_MS) return
+  if (!accounts.sc || Date.now() - scCheckedAt < SESSION_CHECK_INTERVAL_MS) return
   scCheckedAt = Date.now()
   soundcloud.checkSession().catch(() => {})
 }
 function checkSpotify() {
-  if (!accounts.sp || Date.now() - scCheckedAt < SC_CHECK_INTERVAL_MS) return
+  if (!accounts.sp || Date.now() - spCheckedAt < SESSION_CHECK_INTERVAL_MS) return
+  spCheckedAt = Date.now()
   spotify.checkSession().catch(() => {})
 }
 checkSoundCloud()
@@ -206,8 +214,31 @@ export async function connectYouTube(): Promise<void> {
   await extensionCall('yt-login')
 }
 
+/**
+ * The sp_dc out of whatever the listener pasted. It is copied from wherever they found it, and that
+ * is rarely the bare value: DevTools shows cookies quoted, the whole Cookie header comes across when
+ * a request is copied, and the name is usually left on. Anything but the value itself would go out as
+ * the cookie and be refused — by the app's relay first of all, which takes nothing but `sp_dc=<value>`
+ * — so a sign-in that looked fine would quietly stop renewing a day later.
+ */
+function unquote(value: string): string {
+  const quoted = /^"([^"]*)"$/s.exec(value)?.[1] ?? /^'([^']*)'$/s.exec(value)?.[1]
+  return (quoted !== undefined ? quoted : value).trim()
+}
+
+export function spDcFrom(pasted: string): string {
+  const value = unquote(pasted.trim())
+  // A whole Cookie header, or several cookies pasted one after another.
+  const inside = /(?:^|[;,]\s*)sp_dc=\s*([^;,]+)/i.exec(value)
+  if (inside?.[1]) return unquote(inside[1])
+  // No name on it: the value itself, and a cookie value never carries a comma or a semicolon, so
+  // anything after one belongs to whatever else came along with it.
+  const first = value.split(/[;,]/)[0]
+  return unquote(first.replace(/^sp_dc\s*=\s*/i, ''))
+}
+
 export async function connectSpotify(pasted?: string): Promise<void> {
-  const raw = pasted?.trim().replace(/^sp_dc=/i, '')
+  const raw = pasted ? spDcFrom(pasted) : undefined
   if (raw) {
     const s = await spotify.mintSessionFromCookie(raw)
     if (s.isAnonymous) throw new Error(tr('Spotify не узнал этот sp_dc'))

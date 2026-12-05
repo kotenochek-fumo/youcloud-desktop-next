@@ -60,6 +60,7 @@ export const EN: Record<string, string> = {
   'YouTube Music не подключён — треки Spotify будут подбираться через подключённые сервисы': 'YouTube Music is not connected — Spotify tracks will resolve via connected services',
   'Ни один сервис воспроизведения не подключён — войди в YouTube Music, SoundCloud или Яндекс Музыку в «Сервисах»': 'No playback service is connected — sign in to YouTube Music, SoundCloud or Yandex Music in Services',
   'Подключи YouTube Music, SoundCloud или Яндекс Музыку в Настройках, чтобы слушать треки Spotify': 'Connect YouTube Music, SoundCloud or Yandex Music in Settings to play Spotify tracks',
+  'Spotify не отдаёт звук этому аккаунту, а других подключённых сервисов для подбора звука нет': 'Spotify gives this account no audio to play, and no other service is connected to match the sound from',
   'Плавный переход': 'Crossfade',
   'Следующий трек начинается, пока этот ещё играет.': 'The next track starts while this one is still playing.',
   'Выкл.': 'Off',

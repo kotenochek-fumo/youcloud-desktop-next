@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+// login.ts pulls in every service; the module is loaded with those stubbed so the one pure helper
+// it exports can be called for real instead of pattern-matched.
+function load(name) {
+  const source = readFileSync(new URL('../src/lib/' + name, import.meta.url), 'utf8')
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+  const stub = new Proxy({}, { get: () => () => undefined })
+  const exports = {}
+  vm.runInNewContext(outputText, {
+    exports,
+    require: () => stub,
+    addEventListener: () => {},
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    console,
+  })
+  return exports
+}
+
+// Four fixes that all show up the same way to the listener — "it doesn't play", "it switches for
+// ages", "the settings are a mess" — checked where they live rather than through a browser.
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+
+// Last.fm in Settings: every card of the page draws its own shell in scoped styles, and this one
+// lost it — no glass, no padding, no corners, so its fields ran into the card beside it.
+const lastfm = read('../src/components/LastFmCard.svelte')
+const lastfmStyle = lastfm.slice(lastfm.indexOf('<style>'))
+assert.match(lastfmStyle, /\.card\s*\{[^}]*border-radius/, 'the Last.fm card draws its own rounded shell')
+assert.match(lastfmStyle, /\.card\s*\{[^}]*padding/, 'and its padding, so the fields stay inside it')
+assert.match(lastfmStyle, /\.keys input\s*\{[^}]*border-radius/, 'its key fields are styled like the rest of the page')
+
+// YouTube is signed in as this browser is, and the answer only arrives when the app's bridge has
+// said hello — later than this module loads. Without a second look, a cold start remembers "not
+// signed in" for the whole visit, and a Spotify track then asks for services that are connected.
+const login = read('../src/lib/login.ts')
+assert.match(login, /onExtension\(\(\) => void refreshYouTube\(\)\)/, 'YouTube is asked again once the bridge answers')
+assert.match(login, /import \{[^}]*\bonExtension\b[^}]*\} from '\.\/extension'/, 'from the bridge module itself')
+
+// The Spotify session check borrowed SoundCloud's timestamp and never wrote it, so it ran on every
+// focus and never on the interval it claims.
+assert.match(login, /let spCheckedAt = 0/, 'Spotify keeps its own last-checked moment')
+assert.match(login, /function checkSpotify\(\) \{\s*if \(!accounts\.sp \|\| Date\.now\(\) - spCheckedAt < /, 'and compares against it')
+assert.match(login, /spCheckedAt = Date\.now\(\)/, 'and records it')
+
+// The services the listener is not looking at get their home warmed in the background; nothing ever
+// asked for it, so every service switch was a cold start.
+const home = read('../src/lib/home.svelte.ts')
+assert.match(home, /warmOtherServices\(service\)/, 'opening a service warms the others behind it')
+assert.match(home, /export function warmOtherServices[\s\S]*?saveData[\s\S]*?queue/, 'and never where the browser was asked to save data')
+
+// The next tracks are made ready while one plays. Waiting for the whole of a track to buffer held
+// up everything behind it; enough to start on is enough.
+const state = read('../src/lib/state.svelte.ts')
+assert.match(state, /'canplay', 'canplaythrough'/, "ahead-prep settles as soon as a track can start")
+
+// The position the page shows is read every frame and every write redraws whoever reads it. The
+// fade needs the frames; a progress bar does not.
+assert.match(state, /const shows = now - lastShown >= \d+/, 'the shown position is written on a beat, not every frame')
+assert.match(state, /if \(shows\) \{\s*lastShown = now\s*player\.position = audio\.currentTime/, 'while the fade keeps every frame')
+
+// A sleep timer with nothing set still woke the page once a second.
+assert.match(state, /function sleepTickerRun\(on: boolean\)/, 'the sleep ticker runs only while one is on')
+assert.match(state, /sleepTickerRun\(sleepState\.mode === 'time'\)/, 'and showSleep is what turns it on and off')
+assert.doesNotMatch(state, /setInterval\(\(\) => \{\s*if \(sleepState\.mode === 'time'\)/, 'no interval that wakes to find nothing to do')
+
+// The sp_dc the listener pastes is copied from wherever they found it, and that is rarely the bare
+// value. A cookie that is not the value itself is refused by the app's relay, so the sign-in works
+// once and then quietly stops renewing.
+const loginModule = load('login.ts')
+const spDc = loginModule.spDcFrom
+assert.equal(spDc('  abc123  '), 'abc123', 'a bare value is taken as it is')
+assert.equal(spDc('sp_dc=abc123'), 'abc123', 'with the name left on')
+assert.equal(spDc('"abc123"'), 'abc123', 'quoted the way DevTools shows it')
+assert.equal(spDc("'abc123'"), 'abc123', "or with the other quote")
+assert.equal(spDc('sp_dc="abc123"'), 'abc123', 'named and quoted')
+assert.equal(spDc('os_theme=dark; sp_dc=abc123; sp_t=xyz'), 'abc123', 'out of a whole Cookie header')
+assert.equal(spDc('sp_dc=abc123; sp_t=xyz'), 'abc123', 'and from the front of one')
+assert.equal(spDc('abc123, sp_t=xyz'), 'abc123', 'or a list of them')
+
+console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing passed')

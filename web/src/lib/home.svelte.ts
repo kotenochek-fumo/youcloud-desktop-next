@@ -146,6 +146,7 @@ const warmed = new Set<string>()
 
 /** Fills the home cache of the services the listener is not looking at, one after another. */
 export function warmOtherServices(around: Service): void {
+  if ((navigator as any).connection?.saveData) return
   const lang = i18n.lang
   // The listener's own files need no warming: their home is read from disk.
   const queue = shown.services.filter((x) => x.id !== around && x.id !== 'lo')
@@ -316,6 +317,9 @@ export function useHome(service: Service, opts: { waitForExtension?: boolean } =
   if (!tryApplyL1(initialKey)) {
     void bootFromCacheOrNetwork(++runId, initialKey)
   }
+  // The services behind this one get their home warmed one after another while the listener reads
+  // this page: tapping another service then opens from cache instead of asking it from scratch.
+  if (!disposed) warmOtherServices(service)
 
   if (service === 'yt') {
     let wasYtSignedIn = accounts.yt

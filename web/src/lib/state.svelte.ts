@@ -287,9 +287,30 @@ export const sleep = $state({
   left: null as number | null,
 })
 
+/** Once a second, and only while a time timer is running: a time timer runs on the clock, not on
+ *  what plays, so an hour means an hour. With no timer set there is nothing to count, and a page that
+ *  wakes every second for nothing is a page that never sleeps. */
+let sleepTicker: ReturnType<typeof setInterval> | null = null
+function sleepTickerRun(on: boolean) {
+  if (on && !sleepTicker) {
+    sleepTicker = setInterval(() => {
+      showSleep()
+      if (sleepTimer.tick(sleepState, Date.now())) {
+        clearSleep()
+        if (player.playing) toggle()
+        toast(tr('Таймер сна сработал'))
+      }
+    }, 1000)
+  } else if (!on && sleepTicker) {
+    clearInterval(sleepTicker)
+    sleepTicker = null
+  }
+}
+
 function showSleep() {
   sleep.mode = sleepState.mode
   sleep.left = sleepState.mode === 'time' ? sleepTimer.remaining(sleepState, Date.now()) : sleepTimer.tracksLeft(sleepState)
+  sleepTickerRun(sleepState.mode === 'time')
 }
 
 export function setSleepMinutes(minutes: number) {
@@ -312,17 +333,7 @@ export function clearSleep() {
 
 showSleep()
 
-/** Once a second: a time timer runs on the clock, not on what plays, so an hour means an hour. */
-setInterval(() => {
-  if (sleepState.mode === 'time') {
-    showSleep()
-    if (sleepTimer.tick(sleepState, Date.now())) {
-      clearSleep()
-      if (player.playing) toggle()
-      toast(tr('Таймер сна сработал'))
-    }
-  }
-}, 1000)
+showSleep()
 
 /** A track ended by itself: the last one the timer asked for stops the queue. */
 function sleepTrackEnded(): boolean {
@@ -736,7 +747,10 @@ function prepare(t: Track): Ready {
     // The next one waits until this one has enough to start on, or has failed.
     await new Promise<void>((settled) => {
       const timer = setTimeout(settled, 20_000)
-      for (const event of ['canplaythrough', 'error', 'emptied'])
+      // 'canplay' is enough: what is wanted is a track that can start at once, not one the browser
+      // has already buffered to its end. Waiting for the whole of it held up every track behind this
+      // one, so the third of a queue was never made ready while the second buffered.
+      for (const event of ['canplay', 'canplaythrough', 'error', 'emptied'])
         el.addEventListener(event, () => (clearTimeout(timer), settled()), { once: true })
     })
   })()
@@ -804,6 +818,16 @@ $effect.root(() => {
     if (!desktopHost() || (navigator as any).connection?.saveData) return
     if (!accounts.yt && app.spotifyAudioPriority !== 'yt') return
     untrack(() => youtube.warm())
+  })
+})
+
+// What the built-in Spotify client can do for this account, asked once in the background while
+// nothing is playing: until it is known, the first track of a session waits for the app to be asked
+// and answer before the sound matched through the other services is tried.
+$effect.root(() => {
+  $effect(() => {
+    if (!desktopHost() || spotifyNative.tier() !== 'unknown') return
+    untrack(() => void spotifyNative.status())
   })
 })
 
@@ -993,20 +1017,34 @@ export function toggleShuffle() {
 // stand-in tracks, having no sound, count time themselves. Paused, the loop stops: a page that
 // asks for every frame gets every frame drawn, playing or not.
 let last = 0
+let lastShown = 0
 let ticking = false
 function tick(now: number) {
   if (!player.playing) {
     ticking = false
     last = 0
+    lastShown = 0
     return
   }
+  // The fade is every frame's business — it is a ramp the ear would hear in steps — but the position
+  // the page shows is not: everything reading it redraws on the write, and sixty times a second is
+  // more than a progress bar ever shows. Twenty times is smooth and a third of the work.
+  const shows = now - lastShown >= 50
   if (!silent && loaded && !audio.paused && !audio.seeking) {
-    player.position = audio.currentTime
+    if (shows) {
+      lastShown = now
+      player.position = audio.currentTime
+    }
     maybeFade()
     stepFade()
   } else if (silent) {
-    player.position += last ? (now - last) / 1000 : 0
-    if (player.position >= (currentTrack()?.duration ?? 0)) next(true)
+    // Counted from the last time it was shown, not from the previous frame: the frames in between
+    // are skipped, and their time would go missing from a track that has no sound to read it from.
+    if (shows) {
+      player.position += lastShown ? (now - lastShown) / 1000 : 0
+      lastShown = now
+      if (player.position >= (currentTrack()?.duration ?? 0)) next(true)
+    }
   }
   last = now
   requestAnimationFrame(tick)

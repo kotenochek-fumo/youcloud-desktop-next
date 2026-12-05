@@ -22,7 +22,7 @@ import {
   type TrackSet,
 } from '../catalog'
 import { desktopHost, extension, extensionCall, spotifySupported } from '../extension'
-import { enabled as nativeEnabled, tried as nativeTried } from '../spotifyNative'
+import { enabled as nativeEnabled, tier as nativeTier, tried as nativeTried } from '../spotifyNative'
 import type { ArtistPage, LibraryOptions, LibraryPage, ResultPage, SearchResult, SearchSection, Section, Stream } from '../live'
 import { at, getJson, getText, HttpError, postJson } from '../net'
 import { toast } from '../toast.svelte'
@@ -1064,7 +1064,13 @@ export async function resolve(link: string): Promise<{ kind: 'track' | 'set' | '
 // The matching itself is services/audioMatch.ts, shared with Apple Music.
 
 const matchOptions = (track: Track): MatchOptions => ({
-  noSourcesError: tr('Подключи YouTube Music, SoundCloud или Яндекс Музыку в Настройках, чтобы слушать треки Spotify'),
+  // A free account has no stream the app may play at all, and that is worth saying: being told to
+  // connect other services, when the reason is the account, sends the listener to Settings for
+  // something that is already fine there.
+  noSourcesError:
+    nativeTier() === 'free'
+      ? tr('Spotify не отдаёт звук этому аккаунту, а других подключённых сервисов для подбора звука нет')
+      : tr('Подключи YouTube Music, SoundCloud или Яндекс Музыку в Настройках, чтобы слушать треки Spotify'),
   notFoundError: tr('Spotify не нашёл источник звука для «%s»', track.title),
   failedError: tr('Не удалось включить трек Spotify'),
   priority: getSpotifyAudioPriority(),
