@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The YouCloud site in the main window. Login and service windows get no capabilities.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:default",
+    "allow-yc-hello",
+    "allow-yc-fetch",
+    "allow-yc-call",
+    "allow-yc-yt-stream",
+    "allow-yc-presence",
+    "allow-selftest-done",
+    "allow-selftest-phase",
+    "allow-selftest-cookie",
+    "allow-selftest-windows",
+    "allow-selftest-tidal-complete-loaded",
+    "allow-selftest-visible",
+    "allow-selftest-fixtures",
+    "allow-selftest-close-main",
+    "allow-selftest-forget-cookie",
+    "allow-selftest-developer-token",
+    "allow-selftest-console-windows",
+    "allow-selftest-restart-helper",
+    "allow-selftest-local-fixture"
+  ]
+}

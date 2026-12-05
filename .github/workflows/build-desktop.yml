@@ -1,0 +1,211 @@
+name: Build desktop
+
+# YouCloud Desktop (desktop/) on Linux, Windows and macOS: the webview spike's gating checks, the
+# Rust, Go and site tests, the app's self-tests, then the installers. A desktop-v* tag publishes
+# them to a GitHub release.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release to publish the builds into, for example v0.1.0. Empty builds without publishing.
+        required: false
+        type: string
+  push:
+    branches: ["**"]
+    tags: ["desktop-v*"]
+    paths: ["desktop/**", "web/**", ".github/workflows/build-desktop.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Per event, and only pushes cancel each other. A release build is worth finishing: it used to
+  # be cancelled by a push that landed seconds after it was started, and a push that raced a
+  # dispatch could take half the matrix down with it.
+  group: build-desktop-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, bundles: "deb,rpm" }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, bundles: "deb,rpm" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis }
+          - { os: macos-latest, target: universal-apple-darwin, bundles: dmg }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # An x86_64 Linux job died inside the spike with "No space left on device" — the runner could
+      # not even write its own log, so the failure arrived as a webview check with no log at all.
+      # Nothing here needs admin rights: the runner's own image is left alone, and what gets removed
+      # is what this job stops needing. df is printed so a later disk failure is not mistaken for a
+      # product failure.
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: web/helper/go.mod
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+
+      - name: Linux webview, media and test display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
+            xvfb dbus-x11 ffmpeg
+          # What a headless Chromium needs to start (the browser tests below).
+          sudo apt-get install -y libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 \
+            libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64
+
+      - name: ffmpeg for the spike's fixtures
+        if: runner.os != 'Linux'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install ffmpeg; else choco install ffmpeg -y --no-progress; fi
+
+      - name: Install
+        run: |
+          npm ci --prefix web
+          npm ci --prefix desktop
+
+      - name: Site and Worker tests
+        run: |
+          npm --prefix web run check
+          npm --prefix web run test:regressions
+
+      # The equalizer and the Sound card are checked against a real Web Audio and a real rendered
+      # page, so they need a browser: playwright-core ships none. The tests find one on their own
+      # (web/scripts/browser.mjs) and skip themselves where none exists.
+      - name: Browser tests (equalizer DSP, Sound card)
+        working-directory: web
+        run: |
+          npx playwright-core install chromium
+          npm run test:eq
+          npm run test:sound
+
+      - name: Helper tests
+        working-directory: web/helper
+        run: go test ./...
+
+      - name: Rust tests
+        working-directory: desktop/src-tauri
+        run: |
+          npm --prefix ../../web run build
+          cargo test
+
+      # `cargo test` leaves roughly 18 GB of debug objects behind and nothing later in the job reads
+      # them: the spike builds into desktop/spike/target, the installers into
+      # target/<triple>/release. Dropping them here is what keeps the spike off a full disk.
+      - name: Drop the test build
+        run: rm -rf desktop/src-tauri/target/debug
+
+      # Fails on any check the design depends on (docs/desktop/webview-matrix.md). Bounded: a
+      # webview that never answers used to hold the job until the runner's own six-hour limit,
+      # which reads as a cancelled job with no log rather than as a failed check.
+      - name: Webview capability spike
+        timeout-minutes: 15
+        run: desktop/spike/run.sh
+
+      - name: App self-tests
+        run: |
+          desktop/scripts/selftest.sh shell bridge logins sc-writes \
+            settings-sections palette eco history warm-cache
+          node desktop/scripts/ytstream-test.mjs
+          node desktop/scripts/sidecars-test.mjs
+
+      - name: Second instance, and quitting with a hidden window open
+        if: runner.os == 'Linux'
+        run: |
+          desktop/scripts/second-instance-test.sh
+          desktop/scripts/close-test.sh
+
+      - name: Installers
+        working-directory: desktop
+        run: |
+          node scripts/build-sidecars.mjs --target ${{ matrix.target }}
+          npx tauri build --config src-tauri/tauri.bundle.json --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      # Straight after the build, before anything else can fail: a Windows job once passed its
+      # installers and then hung on the step below, and because the upload came last the whole job
+      # had no artifact to show for it. The installers are the product; a later check is not worth
+      # losing them.
+      - uses: actions/upload-artifact@v5
+        with:
+          name: youcloud-desktop-${{ matrix.target }}
+          path: |
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+      # The installed release build, as a listener gets it: no console window may appear at start,
+      # while YouTube plays (helper → yt-dlp → JavaScript runtime) or after the helper restarts.
+      # Only a release build shows this (a debug build has a console the helper silently shares).
+      - name: Installed build shows no console windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: |
+          installer="$(ls desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe | head -1)"
+          # Git-Bash rewrites an argument that looks like a path before the program sees it, and it
+          # reads NSIS's `/S` as the drive S:. The installer then starts with no silent flag at all,
+          # opens its window, and waits for a person who is not there — the step printed nothing for
+          # 15 minutes and the runner had to kill the installer. MSYS2_ARG_CONV_EXCL leaves it alone.
+          MSYS2_ARG_CONV_EXCL='/S' "$installer" /S
+          echo "installed from $(basename "$installer")"
+          dir="$(cygpath "$LOCALAPPDATA")/YouCloud"
+          ls "$dir"
+          app="$(ls "$dir"/*.exe | grep -vi -e helper -e uninstall | head -1)"
+          test -f "$dir/youcloud-helper.exe"
+          YOUCLOUD_PROFILE="$(cygpath -w "$(mktemp -d)")" \
+          YOUCLOUD_SELFTEST="$(cygpath -w "$PWD/desktop/selftest/helper-console.js")" \
+          YOUCLOUD_SELFTEST_TIMEOUT=300 \
+            desktop/scripts/timeout.sh 320 "$app"
+
+  release:
+    # A tag publishes itself; a manual run publishes into whatever release it was pointed at, so a
+    # build can be re-published without moving an immutable tag.
+    if: startsWith(github.ref, 'refs/tags/desktop-v') || inputs.release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || github.ref_name }}
+        run: |
+          # desktop-v0.1.0 publishes into release v0.1.0, so one release carries every platform
+          # rather than one per OS: a listener looking for the app should not have to know which
+          # runner built the file they want.
+          RELEASE="${TAG#desktop-}"
+          if gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$RELEASE" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE" dist/* --title "YouCloud Desktop ${RELEASE#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

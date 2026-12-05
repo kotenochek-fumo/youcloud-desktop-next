@@ -1,0 +1,812 @@
+@font-face {
+  font-family: 'Onest';
+  src: url('/fonts/onest.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Unbounded';
+  src: url('/fonts/unbounded.ttf') format('truetype');
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-display: 'Unbounded', 'Onest', system-ui, sans-serif;
+  --font-body: 'Onest', system-ui, sans-serif;
+
+  /* Shared M3 corner scale: controls, rows, groups and page panels. */
+  --r-xs: 8px;
+  --r-s: 12px;
+  --r-m: 16px;
+  --r-l: 24px;
+  --r-xl: 28px;
+  --r-2xl: 32px;
+  --r-full: 999px;
+
+  /* Material 3 Expressive motion: springs, as CSS easing curves (stiffness / damping). */
+  /* Springs of Expressive's standard motion scheme, not its bouncy one: nearly critically damped
+     (0.9 and 0.85), so things settle without overshooting and swinging back. The bouncy ones
+     (up to 9.5% past the mark) shook every press of the big buttons in the full player. */
+  --spring-fast: linear(0, 0.0307, 0.1048, 0.2015, 0.3065, 0.4107, 0.5084, 0.5967, 0.674, 0.7403, 0.7959, 0.8418, 0.8791, 0.909, 0.9326, 0.951, 0.9651, 0.9758, 0.9838, 0.9896, 0.9938, 0.9967, 0.9987, 1, 1.0008, 1.0013, 1.0015, 1.0015, 1.0015, 1.0013, 1.0012, 1.001, 1);
+  --spring: linear(0, 0.0329, 0.1124, 0.2162, 0.3288, 0.4399, 0.5435, 0.6359, 0.7158, 0.783, 0.8381, 0.8824, 0.9172, 0.944, 0.9641, 0.9788, 0.9893, 0.9965, 1.0012, 1.0041, 1.0056, 1.0062, 1.0062, 1.0059, 1.0053, 1.0046, 1.0039, 1.0032, 1.0026, 1.002, 1.0016, 1.0012, 1);
+  /* Expressive's emphasized decelerate: what comes in arrives and stops. */
+  --ease-in-place: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-emph: cubic-bezier(0.2, 0, 0, 1);
+  --d-fast: 360ms;
+  --d-spatial: 520ms;
+  --d-slow: 700ms;
+
+  /* Until theme.ts sets the cover's palette: the app's warm dark. */
+  --primary: #f0bd8c;
+  --on-primary: #482a0e;
+  --primary-container: #643f20;
+  --on-primary-container: #ffdcc2;
+  --secondary-container: #57432f;
+  --on-secondary-container: #fbdcc3;
+  --surface: #19120d;
+  --surface-container-lowest: #130d08;
+  --surface-container-low: #221a14;
+  --surface-container: #261e18;
+  --surface-container-high: #312822;
+  --surface-container-highest: #3c332c;
+  --on-surface: #efe0d6;
+  --on-surface-variant: #d6c3b6;
+  --outline: #9f8d82;
+  --outline-variant: #52443b;
+
+  --glass: color-mix(in oklab, var(--surface-container) 56%, transparent);
+  --glass-strong: color-mix(in oklab, var(--surface-container) 78%, transparent);
+  --glass-line: color-mix(in oklab, var(--on-surface) 9%, transparent);
+  --state-hover: color-mix(in oklab, var(--on-surface) 7%, transparent);
+  --state-press: color-mix(in oklab, var(--on-surface) 12%, transparent);
+  --shadow: 0 18px 50px -20px color-mix(in oklab, #000 70%, transparent);
+
+  color-scheme: dark;
+  font-family: var(--font-body);
+  font-synthesis: none;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--on-surface);
+  background: var(--surface);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:root[data-theme='light'] {
+  --glass: color-mix(in oklab, var(--surface-container-lowest) 58%, transparent);
+  --glass-strong: color-mix(in oklab, var(--surface-container-lowest) 82%, transparent);
+  --glass-line: color-mix(in oklab, var(--on-surface) 8%, transparent);
+  --shadow: 0 18px 50px -24px color-mix(in oklab, var(--on-surface) 40%, transparent);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--primary) 40%, transparent);
+}
+
+:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Scrollbars: thin, on the glass. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--on-surface) 22%, transparent) transparent;
+}
+
+/* ---- Type ---- */
+
+.display {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.02;
+  text-wrap: balance;
+}
+.headline {
+  font-family: var(--font-display);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.overline {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+.muted {
+  color: var(--on-surface-variant);
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Palette changes ----
+   A new palette (lib/theme.ts) fades in over the old one as a whole picture, as the colours
+   themselves used to; the page underneath stays clickable meanwhile. */
+
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 900ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ---- Surfaces ----
+   Keep the standard declaration last: Lightning CSS otherwise retains only the WebKit alias. */
+
+:root {
+  /* One blur for every translucent surface, so a card, a bar and a menu all
+     soften the page behind them the same way. */
+  --glass-blur: blur(32px) saturate(1.25);
+}
+/* Economy: the blur is what the GPU pays for on every translucent surface, so here it is
+   shallow and the surfaces carry a little more colour instead of softness. */
+:root[data-eco='1'] {
+  --glass-blur: blur(10px) saturate(1.1);
+  --glass: color-mix(in oklab, var(--surface-container) 72%, transparent);
+  --glass-strong: color-mix(in oklab, var(--surface-container) 88%, transparent);
+}
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.glass-strong {
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* Transparent Masaki mode uses the browser's wallpaper; original mode keeps the site's own palette and shapes. */
+:root[data-host='masaki']:not([data-masaki-background='original']),
+:root[data-host='masaki']:not([data-masaki-background='original']) body {
+  background: transparent;
+}
+:root[data-host='masaki']:not([data-masaki-background='original']) {
+  --glass: color-mix(in oklab, var(--surface-container) 62%, transparent);
+  --glass-strong: color-mix(in oklab, var(--surface-container) 78%, transparent);
+}
+
+/* Keep menus outside filtered or masked ancestors so their blur samples the page behind them. */
+:root {
+  --overlay-panel-veil: var(--glass-strong);
+  --overlay-menu-veil: var(--glass-strong);
+  --overlay-shadow: 0 18px 48px -20px color-mix(in oklab, var(--surface-container-lowest) 78%, transparent);
+}
+:root[data-theme='light'] {
+  --overlay-panel-veil: var(--glass-strong);
+  --overlay-menu-veil: var(--glass-strong);
+  --overlay-shadow: 0 18px 48px -22px color-mix(in oklab, var(--on-surface) 28%, transparent);
+}
+.glass-overlay {
+  background: var(--overlay-panel-veil);
+  color: var(--on-surface);
+  border: 0;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--overlay-shadow);
+}
+.glass-overlay-menu {
+  background: var(--overlay-menu-veil);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-overlay {
+    background: var(--surface-container);
+  }
+  .glass-overlay-menu {
+    background: var(--surface-container-high);
+  }
+}
+
+/* ---- Buttons ----
+   Expressive buttons tighten their corners under the finger. The corners snap rather than
+   spring: a border-radius transition anywhere inside a glass surface switches off that
+   surface's backdrop blur in Chromium, and every button lives on glass. */
+
+.btn {
+  --h: 48px;
+  --r: var(--r-full);
+  --r-pressed: var(--r-s);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--h);
+  padding: 0 22px;
+  border-radius: var(--r);
+  font-weight: 650;
+  font-size: 15px;
+  position: relative;
+  isolation: isolate;
+  white-space: nowrap;
+  transition: background-color 200ms var(--ease-emph), color 200ms var(--ease-emph), transform var(--d-fast) var(--spring-fast);
+}
+.btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 150ms var(--ease-emph);
+  pointer-events: none;
+}
+.btn:hover::after {
+  opacity: 0.08;
+}
+.btn:active {
+  border-radius: var(--r-pressed);
+}
+.btn:active::after {
+  opacity: 0.12;
+}
+.btn:disabled {
+  opacity: 0.38;
+  pointer-events: none;
+}
+
+.btn.filled {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.btn.tonal {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.btn.glassy {
+  background: color-mix(in oklab, var(--on-surface) 9%, transparent);
+  color: var(--on-surface);
+}
+.btn.outlined {
+  border: 1px solid var(--outline-variant);
+  color: var(--on-surface);
+}
+.btn.text {
+  color: var(--primary);
+  padding: 0 12px;
+}
+.btn.small {
+  --h: 36px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.btn.large {
+  --h: 56px;
+  padding: 0 28px;
+  font-size: 16px;
+}
+
+.icon-btn {
+  --s: 44px;
+  --r: var(--r-full);
+  --r-pressed: var(--r-s);
+  width: var(--s);
+  height: var(--s);
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+  border-radius: var(--r);
+  color: var(--on-surface-variant);
+  position: relative;
+  isolation: isolate;
+  transition: background-color 200ms var(--ease-emph), color 200ms var(--ease-emph), transform var(--d-fast) var(--spring-fast);
+}
+.icon-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 150ms var(--ease-emph);
+  pointer-events: none;
+}
+.icon-btn:hover::after {
+  opacity: 0.08;
+}
+.icon-btn:active {
+  border-radius: var(--r-pressed);
+}
+.icon-btn:active::after {
+  opacity: 0.12;
+}
+.icon-btn.on {
+  color: var(--primary);
+}
+.icon-btn.tonal {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.icon-btn.glassy {
+  background: color-mix(in oklab, var(--on-surface) 9%, transparent);
+  color: var(--on-surface);
+}
+.icon-btn.filled {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.icon-btn.square {
+  --r: var(--r-m);
+  --r-pressed: var(--r-full);
+}
+.icon-btn.s {
+  --s: 36px;
+}
+.icon-btn.l {
+  --s: 56px;
+}
+.icon-btn.xl {
+  --s: 72px;
+}
+/* A toggle that is on (shuffle, repeat, a like): filled with the theme's colour and squared, as
+   Expressive's selected toggle buttons are — readable at a glance, not just a tint. */
+.icon-btn.active {
+  --r: var(--r-m);
+  --r-pressed: var(--r-full);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.icon-btn.active.s {
+  --r: var(--r-s);
+}
+
+/* ---- Expressive button groups ----
+   The player's controls, in the bar and in the full player: buttons side by side where a pressed
+   one widens and its neighbours make room. A toggle that is on squares off, filled with the
+   theme's colour; play is round while paused and squares while it plays. Sizes: the bar's
+   (default), 'l' and 'xl' for the full player.
+   Only transforms move: a button keeps its box, and what widens is its container — a layer of its
+   own, stretched — so a press lays nothing out again and paints nothing but the button. */
+
+.xgroup {
+  --w: 40px;
+  --h: 40px;
+  --play-w: 56px;
+  --play-h: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.xgroup.l {
+  --w: 56px;
+  --h: 56px;
+  gap: 6px;
+}
+.xgroup.xl {
+  --w: 72px;
+  --h: 72px;
+  --play-w: 128px;
+  --play-h: 104px;
+  gap: 8px;
+}
+
+.xb {
+  --base: var(--w);
+  --r: calc(var(--h) / 2);
+  /* The container's colour and stretch: a toggle fills it, a press stretches it. */
+  --fill: transparent;
+  --sx: 1;
+  --press: 1.24;
+  --squeeze: 0.86;
+  width: var(--base);
+  height: var(--h);
+  flex: none;
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--r);
+  color: var(--on-surface-variant);
+  transition: color 250ms var(--ease-emph);
+}
+.xb > * {
+  grid-area: 1 / 1;
+}
+/* The container, and over it the state layer — a veil of the button's own colour — both stretched
+   together, under the icon. */
+.xb::after,
+.xb::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform: scaleX(var(--sx));
+  transition:
+    transform var(--d-fast) var(--spring-fast),
+    background-color 250ms var(--ease-emph),
+    opacity 180ms var(--ease-emph);
+  will-change: transform;
+}
+.xb::after {
+  z-index: -2;
+  background: var(--fill);
+}
+.xb::before {
+  z-index: -1;
+  background: currentColor;
+  opacity: 0;
+}
+.xb:hover::before {
+  opacity: 0.08;
+}
+.xb:active::before {
+  opacity: 0.14;
+}
+.xb:hover {
+  color: var(--on-surface);
+}
+.xb:disabled {
+  opacity: 0.38;
+  pointer-events: none;
+}
+.xb:focus-visible {
+  outline-offset: 3px;
+}
+/* On glass: a tone of its own, as the full player's buttons sit on the cover's colours. */
+.xb.tonal {
+  --fill: color-mix(in oklab, var(--on-surface) 10%, transparent);
+  color: var(--on-surface);
+}
+
+/* Pressed: wider and squarer; the neighbours draw in to give it the room. */
+.xb:active {
+  --sx: var(--press);
+  --r: calc(var(--h) * 0.3);
+}
+.xgroup .xb:has(+ .xb:active),
+.xgroup .xb:active + .xb {
+  --sx: var(--squeeze);
+}
+
+.xb .ic {
+  display: grid;
+  place-items: center;
+  transition: transform var(--d-fast) var(--spring-fast);
+}
+.xb .swap {
+  animation: xb-swap 260ms var(--ease-in-place);
+}
+@keyframes xb-swap {
+  from {
+    transform: scale(0.6) rotate(-30deg);
+    opacity: 0;
+  }
+}
+
+/* Toggles — like, shuffle, repeat, lyrics: on, filled with the theme's colour and squared, as
+   bright as play, readable at a glance on any cover's colours. */
+.xb.toggle.on {
+  --fill: var(--primary);
+  --r: calc(var(--h) * 0.3);
+  color: var(--on-primary);
+}
+.xb.toggle.on:hover {
+  color: var(--on-primary);
+}
+.xb.toggle.on:active {
+  --r: calc(var(--h) / 2);
+}
+.xb .pop {
+  animation: xb-pop 520ms var(--ease-in-place);
+}
+@keyframes xb-pop {
+  0% {
+    transform: scale(0.5);
+  }
+  45% {
+    transform: scale(1.28);
+  }
+}
+.xb .ring {
+  position: absolute;
+  inset: 10%;
+  border-radius: 50%;
+  border: 2px solid var(--primary);
+  pointer-events: none;
+  animation: xb-ring 600ms var(--ease-in-place) forwards;
+}
+@keyframes xb-ring {
+  from {
+    transform: scale(0.4);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+/* Back and forward: the arrow leans the way it goes. */
+.xb.skip {
+  color: var(--on-surface);
+}
+.xb.back:hover .ic {
+  transform: translateX(-2px);
+}
+.xb.forward:hover .ic {
+  transform: translateX(2px);
+}
+.xb.back:active .ic {
+  transform: translateX(-5px) scale(0.92);
+}
+.xb.forward:active .ic {
+  transform: translateX(5px) scale(0.92);
+}
+
+/* Play: paused, round and in the same quiet tone as the buttons beside it — nothing waits for a
+   press louder than the rest; playing, squared and lit in the theme's colour, with its glow. */
+.xb.play {
+  --base: var(--play-w);
+  --fill: color-mix(in oklab, var(--on-surface) 12%, transparent);
+  --press: 1.12;
+  --r: calc(var(--play-h) / 2);
+  height: var(--play-h);
+  margin: 0 4px;
+  color: var(--on-surface);
+  box-shadow: 0 10px 26px -10px transparent;
+  transition: color 250ms var(--ease-emph), box-shadow 300ms var(--ease-emph);
+}
+.xb.play.playing {
+  --fill: var(--primary);
+  --r: calc(var(--play-h) * 0.32);
+  color: var(--on-primary);
+  box-shadow: 0 10px 26px -10px color-mix(in oklab, var(--primary) 85%, transparent);
+}
+.xb.play:hover {
+  color: var(--on-surface);
+}
+.xb.play.playing:hover {
+  color: var(--on-primary);
+}
+.xb.play:active {
+  --r: calc(var(--play-h) * 0.24);
+}
+.xb.play .loader path {
+  fill: currentColor;
+}
+
+/* A filled or tonal button that can't be pressed yet (a form not filled in) goes grey, as
+   Material's disabled buttons do, rather than fading its colour into a muddy brown on the glass. */
+.shell .btn.filled:disabled,
+.shell .btn.tonal:disabled {
+  opacity: 1;
+  background: color-mix(in oklab, var(--on-surface) 10%, transparent);
+  color: color-mix(in oklab, var(--on-surface) 42%, transparent);
+}
+
+/* Pressed, the page's buttons give a little under the finger. Only the page's (.shell): the full
+   player sits outside it and has its own feel. */
+.shell .btn:active {
+  transform: scale(0.97);
+}
+.shell .icon-btn:active {
+  transform: scale(0.9);
+}
+
+/* ---- Chips ---- */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  background: color-mix(in oklab, var(--on-surface) 9%, transparent);
+  font-weight: 600;
+  font-size: 14px;
+  transition: background-color 200ms var(--ease-emph);
+}
+button.chip:hover {
+  background: color-mix(in oklab, var(--on-surface) 14%, transparent);
+}
+.shell button.chip {
+  transition: background-color 200ms var(--ease-emph), transform var(--d-fast) var(--spring-fast);
+}
+.shell button.chip:active {
+  transform: scale(0.95);
+}
+button.chip:active {
+  border-radius: var(--r-xs);
+}
+
+.badge-live {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: #e53935;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+}
+
+/* ---- Page grid and rhythm ----
+   Every page lays out on one grid: 12 columns with --gap between them, the same --gap between
+   blocks that belong together, --section between sections, 16 px from a section's head to what
+   it holds — all on the 8 px scale. A row of cards shows --per-view whole cards, each --card
+   wide (two columns at full width), so their edges fall on the columns the tiles above use
+   (--tiles, three columns each) and the last card ends at the page's edge instead of being cut.
+   The values step down with the page's width (its container, not the window's: the side panel
+   takes a share of it). */
+
+.page > * {
+  --gap: 24px;
+  --section: 48px;
+  --pad: 32px;
+  --per-view: 6;
+  --tiles: 4;
+  --picks: 3;
+  --card: calc((100cqw - (var(--per-view) - 1) * var(--gap)) / var(--per-view));
+}
+@container page (max-width: 1100px) {
+  .page > * {
+    --per-view: 5;
+    --tiles: 3;
+    --picks: 2;
+  }
+}
+@container page (max-width: 860px) {
+  .page > * {
+    --per-view: 4;
+    --tiles: 2;
+  }
+}
+@container page (max-width: 600px) {
+  .page > * {
+    --gap: 16px;
+    --section: 40px;
+    --pad: 20px;
+    /* On a phone the row lets the next card peek in, so it reads as one to swipe. */
+    --per-view: 2.4;
+    --tiles: 1;
+    --picks: 1;
+  }
+}
+
+.section {
+  margin-top: var(--section, 48px);
+}
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.section-head h2 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+/* One grouped list on search, collections, artists and favorites. */
+.track-list {
+  border-radius: var(--r-xl);
+  overflow: hidden;
+  padding: 4px;
+}
+.track-list .row { border-radius: var(--r-l); }
+.track-list .row.current { background: var(--state-hover); }
+.track-list .row + .row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 72px;
+  right: 12px;
+  height: 1px;
+  background: var(--glass-line);
+  transition: opacity 150ms var(--ease-emph);
+}
+/* A row lit up (under the pointer, or playing) is a rounded tile of its own: the lines on its
+   edges step aside rather than cut across its corners. */
+.track-list .row:is(:hover, :focus-within, .current)::before,
+.track-list .row:is(:hover, :focus-within, .current) + .row::before {
+  opacity: 0;
+}
+.track-list .row:has(.num) + .row::before { left: 110px; }
+@container page (max-width: 600px) {
+  .track-list .row:has(.num) + .row::before { left: 68px; }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+.rise {
+  /* forwards/both keeps an opacity backdrop root after the entrance, cutting glass off from the backdrop. */
+  animation: rise 640ms var(--ease-in-place) backwards;
+}
+/* A page's parts come in one after another, top to bottom, rather than all at once. */
+.page > .rise:nth-child(2) { animation-delay: 50ms; }
+.page > .rise:nth-child(3) { animation-delay: 100ms; }
+.page > .rise:nth-child(4) { animation-delay: 150ms; }
+.page > .rise:nth-child(5) { animation-delay: 200ms; }
+.page > .rise:nth-child(6) { animation-delay: 240ms; }
+.page > .rise:nth-child(n + 7) { animation-delay: 280ms; }
+
+/* The cards of a row follow it in, each a beat after the one before. */
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+}
+.shelf .track > * {
+  animation: card-in 560ms var(--ease-in-place) backwards;
+}
+.shelf .track > :nth-child(2) { animation-delay: 40ms; }
+.shelf .track > :nth-child(3) { animation-delay: 80ms; }
+.shelf .track > :nth-child(4) { animation-delay: 120ms; }
+.shelf .track > :nth-child(5) { animation-delay: 160ms; }
+.shelf .track > :nth-child(6) { animation-delay: 200ms; }
+.shelf .track > :nth-child(7) { animation-delay: 240ms; }
+.shelf .track > :nth-child(n + 8) { animation-delay: 280ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
