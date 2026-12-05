@@ -1,4 +1,4 @@
-# Build YouCloud Desktop 0.1.0
+# Build YouCloud Desktop 0.2.0
 
 Extract the source ZIP and open a terminal in the folder containing `desktop/` and `web/`. Build on the operating system where you plan to use the installer. The commands compile the frontend, bundle the Go helper, and use the included YouCloud icons for the app and launcher. The first build downloads dependencies.
 
