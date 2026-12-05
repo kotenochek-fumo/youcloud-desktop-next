@@ -91,7 +91,6 @@ export const EN: Record<string, string> = {
   'Вариант ещё подбирается…': 'Variant is still being resolved…',
   'Spotify (в этом приложении)': 'Spotify (in this app)',
   'Источник Spotify: %s': 'Spotify source: %s',
-  'Воспроизведение Apple Music без потерь пока недоступно в этом приложении': 'Apple Music lossless playback is unavailable in this app',
   'У трека нет действительного идентификатора Spotify': 'This track has no valid Spotify ID',
   'Звук Spotify': 'Spotify audio',
   'Играть Spotify из этого приложения': 'Play Spotify from this app',

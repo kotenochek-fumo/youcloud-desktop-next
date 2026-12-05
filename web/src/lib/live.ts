@@ -304,15 +304,20 @@ export type Stream = { url: string; hls: boolean; live?: boolean; bridge?: boole
 /** What came back with the sound itself, as opposed to what the catalog said a track could be. */
 export type StreamQuality = { lossless: boolean; label: string; bitrate?: number; sampleRate?: number; bitDepth?: number }
 
-/** Spotify and Apple Music are played by the desktop app itself, not by the page. */
+/**
+ * Spotify's sound is made inside the desktop app itself: it decrypts the track and serves it from
+ * its own loopback. Apple Music has no such route — the app only signs Apple's API requests with the
+ * listener's token, it cannot decrypt their audio — so its sound is matched through the other
+ * services here exactly as it is in a browser. Saying "lossless is not available here" instead was
+ * what made every Apple Music track refuse to play in the app.
+ */
 export function usesDesktopProvider(t?: Track): boolean {
-  return !!t && (t.service === 'sp' || t.service === 'am') && desktopHost()
+  return !!t && t.service === 'sp' && desktopHost()
 }
 
 /** Where the track's sound is, or null for the design's stand-in tracks, which have none. */
 export async function stream(t: Track): Promise<Stream | null> {
   if (usesDesktopProvider(t)) {
-    if (t.service === 'am') throw new Error(tr('Воспроизведение Apple Music без потерь пока недоступно в этом приложении'))
     const id = t.sp?.id
     if (!id || !/^[a-z\d]{22}$/i.test(id)) throw new Error(tr('У трека нет действительного идентификатора Spotify'))
     // The app decrypts Spotify's own file and serves it from its loopback. Where it cannot — a free

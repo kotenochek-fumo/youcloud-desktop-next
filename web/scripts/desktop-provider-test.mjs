@@ -54,7 +54,13 @@ assert.equal(direct.hls, false)
 assert.equal(typeof direct.next, 'function', 'the matched audio stays reachable when the app cannot play the track')
 assert.equal((await direct.next()).url, 'https://example.test/matched.mp3', 'the fallback is the audio matcher')
 assert.equal(matches, 1)
-await assert.rejects(live.stream(apple), /Apple Music/, 'Apple Music says so rather than failing silently')
+// Apple Music has no sound the app can decrypt, so its tracks are matched through the other
+// services here just as they are in a browser. Refusing them outright was what made every Apple
+// Music track in the app answer "lossless is not available here".
+assert.equal((await live.stream(apple)).url, 'https://example.test/matched.mp3', 'desktop Apple Music plays the matched audio')
+assert.equal(live.usesDesktopProvider(apple), false, 'and never asks the app for Apple Music sound')
+assert.equal(live.usesDesktopProvider(spotify), true, 'Spotify still goes through the app')
+assert.equal(live.streamFailed(apple), true, "Apple Music's own failure route is reachable again")
 
 // A track the app already failed on goes straight to the matcher: a queue is not retried one
 // failure at a time on every replay.

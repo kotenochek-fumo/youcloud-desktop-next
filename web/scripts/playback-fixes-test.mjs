@@ -5,6 +5,22 @@ import ts from 'typescript'
 
 // login.ts pulls in every service; the module is loaded with those stubbed so the one pure helper
 // it exports can be called for real instead of pattern-matched.
+// toast.svelte.ts is $state plus timers; the timers are recorded rather than run.
+function loadToast() {
+  const source = readFileSync(new URL('../src/lib/toast.svelte.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const exports = {};
+  vm.runInNewContext(outputText, {
+    exports,
+    require: () => ({}),
+    $state: (x) => x,
+    $derived: (x) => x,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  });
+  return exports;
+}
+
 function load(name) {
   const source = readFileSync(new URL('../src/lib/' + name, import.meta.url), 'utf8')
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
@@ -84,4 +100,18 @@ assert.equal(spDc('os_theme=dark; sp_dc=abc123; sp_t=xyz'), 'abc123', 'out of a 
 assert.equal(spDc('sp_dc=abc123; sp_t=xyz'), 'abc123', 'and from the front of one')
 assert.equal(spDc('abc123, sp_t=xyz'), 'abc123', 'or a list of them')
 
-console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing passed')
+// A track that won't play says so once per attempt, and a queue of them says it once per track:
+// the same message already on screen must not stack. Ten copies of one error bury the one line the
+// listener could still act on.
+const toasts = loadToast();
+toasts.toast('Date a Live will not play: Apple Music');
+toasts.toast('Date a Live will not play: Apple Music');
+toasts.toast('Date a Live will not play: Apple Music');
+assert.equal(toasts.toasts.length, 1, 'the same message is shown once, not three times');
+toasts.toast('another one');
+toasts.toast('a third');
+toasts.toast('a fourth');
+assert.ok(toasts.toasts.length <= 3, 'never more than a handful at once: ' + toasts.toasts.length);
+assert.equal(toasts.toasts.map((x) => x.text).join('|'), 'another one|a third|a fourth', 'the newest stay, the oldest went');
+
+console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing, toast pile-up passed')
