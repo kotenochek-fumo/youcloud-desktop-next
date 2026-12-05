@@ -149,6 +149,15 @@
   button.line:hover {
     background: var(--state-hover);
   }
+  /* The line being sung is already marked by its own colour and size. The page's 3px focus ring on
+     top of that drew a box the width of the panel around one line of a song, which read as a text
+     field dropped into the words — and it stayed there after the song moved on. A line that holds
+     the focus, by a click or by the keyboard, is marked the way the rest of the page marks a hovered
+     line: a tone of the surface, no box. */
+  button.line:is(:focus, :focus-visible) {
+    outline: none;
+    background: color-mix(in oklab, var(--on-surface) 14%, transparent);
+  }
   .plain {
     padding-top: 12px;
   }
