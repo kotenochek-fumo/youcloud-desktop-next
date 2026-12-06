@@ -45,7 +45,7 @@ pub const AUTH_PAGE: &str = r#"<!doctype html>
 <script>
   document.addEventListener('musickitloaded', async () => {
     try {
-      const mk = await MusicKit.configure({ developerToken: window.__ycAmDev, app: { name: 'YouCloud', build: '0.2.2' } })
+      const mk = await MusicKit.configure({ developerToken: window.__ycAmDev, app: { name: 'YouCloud', build: '0.2.3' } })
       window.__ycAm = await mk.authorize()
       document.getElementById('s').textContent = 'Готово — окно закроется само.'
     } catch (e) {
