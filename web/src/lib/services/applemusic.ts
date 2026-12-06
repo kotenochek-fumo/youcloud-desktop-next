@@ -303,6 +303,34 @@ export async function account(): Promise<{ storefront: string }> {
   return { storefront: await storefront() }
 }
 
+/** Apple's own words for a song, as TTML with timings. Only the web player's API still hands
+ *  them out, and the app rebases the ask there when that is how the listener signed in; the official
+ *  API says nothing, and then the open library is asked instead. Nothing here is worth an error: a
+ *  song without words is shown without them. */
+export async function lyrics(track: Track): Promise<string | null> {
+  const id = track.am?.id
+  if (!id || !accounts.am) return null
+  let sf: string
+  try {
+    sf = await storefront()
+  } catch {
+    return null
+  }
+  // The syllables come first: they carry the timings the words are followed by. A song whose
+  // syllables Apple has not published may still have its lines, so one refusing endpoint is not
+  // the end of the ask.
+  for (const what of ['syllable-lyrics', 'lyrics']) {
+    try {
+      const data = await api<{ data?: { attributes?: { ttml?: string } }[] }>(`/v1/catalog/${sf}/songs/${id}/${what}`)
+      const ttml = data.data?.[0]?.attributes?.ttml
+      if (ttml) return ttml
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
 // ---------------------------------------------------------------------------------------- audio
 
 const matchOptions = (track: Track): MatchOptions => ({

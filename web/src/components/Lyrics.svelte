@@ -1,6 +1,7 @@
 <script lang="ts">
   // Synced lyrics: the line being sung stands out and stays in the middle; a line clicked jumps
   // the track to it. Yandex's own for its tracks, LRCLIB's for the rest.
+  import { serviceOf } from '../lib/catalog'
   import { tr } from '../lib/i18n.svelte'
   import { tick } from 'svelte'
   import { lyricsFor, type Line } from '../lib/lyrics'
@@ -27,8 +28,11 @@
       onsource?.(null)
       return
     }
-    // The design's stand-in tracks — no service behind them — keep the design's lyrics.
-    if (!track.sc && !track.ya && !track.yt && !track.sp) {
+    // The design's stand-in tracks — no service behind them — keep the design's lyrics. What says
+    // which is which is the id's service prefix, the same test the sound uses: naming the services
+    // one by one left out Apple Music, Tidal and the local files, and their songs were given the
+    // design's words instead of their own.
+    if (!serviceOf(track.id)) {
       lines = designLyrics.map(([at, text]) => ({ at, text }))
       synced = true
       phase = 'ready'

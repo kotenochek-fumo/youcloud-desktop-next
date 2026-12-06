@@ -80,6 +80,16 @@ assert.equal(hit.am.catalog, true)
 assert.equal(hit.cover, 'https://is1.mzstatic.com/b/300x300bb.jpg', 'artwork template filled')
 assert.equal(hit.artists[0].id, 'am:a:789')
 
+// Apple's own words: the syllables first, and the plain lines when Apple has not published them.
+fixtures['/v1/catalog/es/songs/456/syllable-lyrics'] = { data: [{ attributes: { ttml: '<tt><p begin="00:01.000">Syllables</p></tt>' } }] }
+fixtures['/v1/catalog/es/songs/457/lyrics'] = { data: [{ attributes: { ttml: '<tt><p begin="00:02.000">Lines</p></tt>' } }] }
+asked = []
+const words = await am.lyrics({ id: 'am:t:456', am: { id: '456', catalog: true } })
+assert.match(words, /Syllables/, "Apple's own words come back as TTML")
+assert.deepEqual(asked.map(({ path }) => path), ['/v1/catalog/es/songs/456/syllable-lyrics'], 'the syllables are asked for, with the storefront kept')
+assert.match(await am.lyrics({ id: 'am:t:457', am: { id: '457', catalog: true } }), /Lines/, 'a song without syllables still gets its lines')
+assert.equal(await am.lyrics({ id: 'am:t:999', am: { id: '999', catalog: true } }), null, 'a song with neither says nothing rather than failing')
+assert.equal(await am.lyrics({ id: 'am:lt:i.lib1', am: { id: 'i.lib1', catalog: false } }), null, 'signed out, nothing is asked')
 // library pages by offset
 asked = []
 const lib = await am.library()

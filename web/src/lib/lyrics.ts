@@ -3,6 +3,7 @@
 
 import { tr } from './i18n.svelte'
 import type { Track } from './catalog'
+import * as applemusic from './services/applemusic'
 import * as spotify from './services/spotify'
 import * as yandex from './services/yandex'
 import * as youtube from './services/youtube'
@@ -22,6 +23,31 @@ export function parseLrc(lrc: string): Line[] {
       const ms = frac.length === 1 ? Number(frac) * 100 : frac.length === 2 ? Number(frac) * 10 : Number(frac.slice(0, 3) || 0)
       lines.push({ at: Number(min) * 60 + Number(sec) + ms / 1000, text })
     }
+  }
+  return lines.sort((a, b) => a.at - b.at)
+}
+
+/**
+ * Apple's words arrive as TTML: a <p> per line, its own begin, the words inside as <span>s. Read as
+ * XML rather than by a regexp, because the text is the song's own and can hold anything, tags of
+ * somebody else's markup included.
+ */
+export function parseTtml(ttml: string): Line[] {
+  const doc = new DOMParser().parseFromString(ttml, 'text/xml')
+  if (doc.querySelector('parsererror')) return []
+  const at = (raw: string | null): number => {
+    if (!raw) return -1
+    const parts = raw.split(':').map(Number)
+    if (parts.some((n) => !Number.isFinite(n))) return -1
+    // "MM:SS.mmm", or "HH:MM:SS.mmm" on a long one.
+    return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts.length === 2 ? parts[0] * 60 + parts[1] : Number(raw)
+  }
+  const lines: Line[] = []
+  for (const p of Array.from(doc.getElementsByTagName('p'))) {
+    const text = (p.textContent ?? '').trim()
+    if (!text) continue
+    const begin = at(p.getAttribute('begin'))
+    lines.push({ at: begin < 0 ? 0 : begin, text })
   }
   return lines.sort((a, b) => a.at - b.at)
 }
@@ -83,6 +109,13 @@ export function lyricsFor(t: Track): Promise<Lyrics | null> {
                 .filter(Boolean)
                 .map((text) => ({ at: 0, text }))
           if (lines.length) return { lines, source: 'Spotify', synced: spOwn.synced }
+        }
+      }
+      if (t.service === 'am') {
+        const apple = await applemusic.lyrics(t)
+        if (apple) {
+          const lines = parseTtml(apple)
+          if (lines.length) return { lines, source: 'Apple Music', synced: true }
         }
       }
       const open = await lrclib(t).catch(() => null)
