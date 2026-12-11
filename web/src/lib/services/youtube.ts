@@ -850,27 +850,35 @@ export async function dislike(t: Track): Promise<void> {
 
 // ---------------------------------------------------------------------------------- playback
 
-// The Android VR client: its player answers with plain stream URLs, no script to unscramble them.
-const VR_CLIENT = {
-  clientName: 'ANDROID_VR',
-  clientVersion: '1.62.27',
-  deviceMake: 'Oculus',
-  deviceModel: 'Quest 3',
-  androidSdkVersion: 32,
-  osName: 'Android',
-  osVersion: '12L',
+// The iOS client: its player answers with plain stream URLs, no script to unscramble them and no
+// sign-in asked for. Android VR used to be this route and YouTube has taken it away — it answers a
+// bare "Sorry" page now — so the app would wait on yt-dlp for every track instead.
+const ANON_CLIENT = {
+  clientName: 'IOS',
+  clientVersion: '20.10.4',
+  deviceModel: 'iPhone16,2',
+  osName: 'iOS',
+  osVersion: '18.1',
   hl: i18n.lang,
 }
-const VR_UA = 'com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip'
+const ANON_UA = 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)'
 
 export interface Playability {
   status: string
   reason: string
-  audio: { url: string; mimeType: string; bitrate: number }[]
+  audio: { url: string; mimeType: string; bitrate: number; bytes: number }[]
   /** A broadcast going on now: its sound is [hls], the HLS playlist. */
   live: boolean
   hls: string | null
 }
+
+/**
+ * How much of a file YouTube's anonymous link actually hands over. Its own answer says the file is
+ * longer — and then refuses every piece past this, whatever the piece, however it is asked for.
+ * Measured, not guessed: a link asked for `bytes=0-` gives this many and no more, and a short clip
+ * under it comes whole.
+ */
+const ANON_BUDGET = 448 * 1024
 
 /** What this browser's <audio> says it can decode, for [orderAudio]. */
 const canPlay = (type: string) => (typeof document === 'undefined' ? 'maybe' : document.createElement('audio').canPlayType(type))
@@ -879,8 +887,8 @@ const canPlay = (type: string) => (typeof document === 'undefined' ? 'maybe' : d
 export async function playability(videoId: string): Promise<Playability> {
   const answer = await postJson(
     'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-    { videoId, context: { client: VR_CLIENT } },
-    { ua: VR_UA, origin: null, referer: null },
+    { videoId, context: { client: ANON_CLIENT } },
+    { ua: ANON_UA, origin: null, referer: null },
   )
   const formats: any[] = at(answer, 'streamingData', 'adaptiveFormats') ?? []
   return {
@@ -891,7 +899,7 @@ export async function playability(videoId: string): Promise<Playability> {
       formats
         // A broadcast's adaptive formats are its pieces of a few seconds (targetDurationSec), not files.
         .filter((f) => f.mimeType?.startsWith('audio/') && f.url && !f.targetDurationSec)
-        .map((f) => ({ url: f.url, mimeType: f.mimeType, bitrate: f.bitrate })),
+        .map((f) => ({ url: f.url, mimeType: f.mimeType, bitrate: f.bitrate, bytes: Number(f.contentLength ?? 0) })),
       canPlay,
     ),
     live: !!at(answer, 'videoDetails', 'isLive'),
@@ -1151,19 +1159,25 @@ async function fromClient(videoId: string, name: string): Promise<Found> {
   return { url: await format.decipher(client.session.player), live: false, from: name }
 }
 
-/** Android VR's sound for [videoId]: one request, no session, and no player script to fetch. */
+/**
+ * The anonymous client's sound for [videoId]: one request, no session, and no player script to
+ * fetch. Only a track that fits what the link is allowed to hand over: past that YouTube refuses
+ * every piece, so a longer one would start and stop dead a second in — which is worse than not
+ * starting at all, because the listener hears a track that died rather than one still being found.
+ */
 async function fromVR(videoId: string): Promise<Found> {
   const vr = await playability(videoId)
   if (vr.status !== 'OK') throw new Error(vr.reason || vr.status)
   if (vr.live && vr.hls) return { url: await unscrambled(vr.hls), live: true, from: 'VR' }
-  const best = vr.audio[0]
-  if (!best) throw new Error(vr.reason || vr.status)
+  const whole = vr.audio.filter((f) => f.bytes > 0 && f.bytes <= ANON_BUDGET)
+  const best = whole[0]
+  if (!best) throw new Error(tr('YouTube отдаёт по этой ссылке только начало трека'))
   return { url: best.url, live: false, from: 'VR' }
 }
 
 /**
- * The track's sound: yt-dlp (Masaki or the helper), Android VR, and the clients signed in with the
- * listener's YouTube — all of them asked at once, since the one that answers first is the one worth
+ * The track's sound: yt-dlp (Masaki or the helper), the anonymous client, and the clients signed
+ * in with the listener's YouTube — all of them asked at once, since the one that answers first is the one worth
  * playing and it is very rarely yt-dlp, which used to be asked alone first and could take a minute.
  * yt-dlp is waited for briefly and then left to finish on its own: its link is kept for the next
  * ask, and it is still the route tried when everything in the race refuses. A broadcast's sound is

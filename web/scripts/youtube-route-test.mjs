@@ -24,11 +24,14 @@ const behaviour = {
 /** yt-dlp's own clock, so a test can make it answer after the grace without waiting for it. */
 let ytdlpDelay = 50
 
-/** What YouTube's player endpoint answers for a track whose sound is at [url]. */
-const raw = (url) => ({
+/**
+ * What YouTube's player endpoint answers for a track whose sound is at [url]. [bytes] is the
+ * file's own length, which the anonymous link is only allowed to hand over up to a point.
+ */
+const raw = (url, bytes = 40_000) => ({
   playabilityStatus: { status: 'OK', reason: '' },
   videoDetails: { isLive: false },
-  streamingData: { adaptiveFormats: [{ mimeType: 'audio/mp4', bitrate: 128, url }] },
+  streamingData: { adaptiveFormats: [{ mimeType: 'audio/mp4', bitrate: 128, url, contentLength: String(bytes) }] },
 })
 
 function load(extra = {}) {
@@ -125,6 +128,18 @@ const reset = () => {
   const again = await yt.stream(track())
   assert.match(again.url, /ytdlp\.m4a/, 'yt-dlp answered late and its link is what the next ask uses')
   assert.equal(seen.vr, 1, 'and nothing was asked a second time')
+}
+
+// A track longer than what the anonymous link is allowed to hand over: taking it would start the
+// track and stop it dead a second in, so the cheap route is passed over for yt-dlp's whole file.
+{
+  reset()
+  behaviour.vr = async () => raw('https://example.test/vr.m4a?expire=99999999999', 4_000_000)
+  ytdlpDelay = 5
+  const yt = load()
+  const got = await yt.stream(track())
+  assert.match(got.url, /ytdlp\.m4a/, 'a link that cannot give the whole track is not played')
+  assert.equal(seen.vr, 1, 'the cheap route was still asked, and refused itself on the length')
 }
 
 // yt-dlp answers inside the grace: it is the better route, so it is the one taken.
