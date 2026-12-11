@@ -1009,9 +1009,14 @@ const refused = new Map<string, Set<string>>()
 // were even asked is what made a track take a minute to start. All of them are asked at once now
 // and the first usable answer is taken; yt-dlp keeps running when it is the slower one, so the
 // next ask for that video has its link already.
-const YTDLP_GRACE = 6_000
-// Times in a row yt-dlp was too slow to be waited for, or failed outright, before it is left
-// alone: one track's wait is bad enough, a queue's worth of them is not.
+// Long enough for what YouTube makes yt-dlp wait for: the player script plus the 5-second sleep
+// the site now demands before it hands a stream over, measured at 5.1-5.4 s warm and 5.4 s cold.
+// A grace under that made yt-dlp lose races it was the only route able to win, and the tracks that
+// only it can play were skipped instead of played. The race still takes the first route that
+// answers, so a cheap route that works is never made to wait for this.
+const YTDLP_GRACE = 12_000
+// Times in a row yt-dlp failed outright before it is left alone: one track's wait is bad enough,
+// a queue's worth of them is not. Being slow is not one of them — see ytdlpTold.
 const YTDLP_PATIENCE = 2
 const YTDLP_COOLDOWN = 5 * 60_000
 
@@ -1026,15 +1031,15 @@ function ytdlpReady(): boolean {
 }
 
 /**
- * What yt-dlp was this time. Answering inside the grace is what it is for and clears the count;
- * answering after it, or not at all, is a strike, and enough strikes pause it for a while.
+ * What yt-dlp was this time. Answering inside the grace is what it is for and clears the count.
+ * Answering after it is not a strike: a cheap route won that track, and yt-dlp's link is kept for
+ * the next ask anyway — counting the lateness is what paused it for five minutes on tracks where
+ * it was the only route that could answer at all. Only a refusal counts, and enough of those in a
+ * row leave it alone for a while.
  */
 function ytdlpTold(late: boolean, failed: boolean) {
-  if (!late && !failed) {
-    ytdlpStrikes = 0
-    return
-  }
-  ytdlpStrikes++
+  if (failed) ytdlpStrikes++
+  else ytdlpStrikes = 0
   if (ytdlpStrikes < YTDLP_PATIENCE) return
   ytdlpStrikes = 0
   ytdlpPausedUntil = Date.now() + YTDLP_COOLDOWN
@@ -1070,11 +1075,22 @@ async function unscrambled(manifest: string): Promise<string> {
   return solved ? manifest.replace(`/n/${n}/`, `/n/${solved}/`) : manifest
 }
 
-/** [videoId]'s stream wouldn't play: forget it, and whether another client is left to ask. */
+/** Videos whose yt-dlp link wouldn't play: yt-dlp is asked again for these, for a new link rather
+ *  than the same refused one. A link is good for one address and one moment, so a refusal is often
+ *  the link going stale rather than yt-dlp having nothing to give. */
+const staleLinks = new Set<string>()
+
+/** [videoId]'s stream wouldn't play: forget it, and whether another client is left to ask.
+ *  yt-dlp refusing its own link is not the end of it — it is asked again for a fresh one, so it
+ *  stays in the race and the track is not written off as unplayable. */
 export function streamFailed(videoId: string): boolean {
   const kept = streams.get(videoId)
   if (!kept) return false
   streams.delete(videoId)
+  if (kept.client === 'YTDLP') {
+    staleLinks.add(videoId)
+    return true
+  }
   const skip = refused.get(videoId) ?? new Set<string>()
   skip.add(kept.client)
   refused.set(videoId, skip)
@@ -1178,10 +1194,10 @@ export async function stream(t: Track): Promise<Stream> {
     ytdlpTold(late, failed)
   }
   const routes: Promise<Found>[] = []
-  const has = await extension()
 
   const claim = (found: Found) => {
     won = true
+    wonNow()
     preferred = found.from
     if (found.from === 'YTDLP') score(false, false)
     keep(videoId, found)
@@ -1191,32 +1207,52 @@ export async function stream(t: Track): Promise<Stream> {
     routes.push(p.then(claim, (e) => (told(e), Promise.reject(e))))
   }
 
-  // Masaki or the helper ask yt-dlp, which gets past what the clients below run into.
-  let ytdlp: Promise<Found> | null = null
-  if (!skip.has('YTDLP') && ytdlpReady() && has && (await hostStreams())) {
-    ytdlp = hostStream(videoId, !!t.live).then((got) => ({ url: got.url, live: !!got.live || isHls(got.url), from: 'YTDLP' }))
-    ytdlp.then(
-      (found) => {
-        if (won) score(true, false)
-        keep(videoId, found)
-      },
-      () => {
-        if (!won) score(false, true)
-      },
-    )
-    note(noLaterThan(ytdlp, YTDLP_GRACE, 'yt-dlp'))
-  }
-  // The cheap routes: one request each, and the two likeliest to answer are asked together — the
-  // anonymous one, which needs no session and no player script, and the signed-in one that gave the
-  // last track's sound. The signed-in clients left over wait for this pair to fail rather than join
-  // the race: every request is one YouTube counts, and two more tracks being readied ahead would
-  // triple it.
+  // The anonymous route asks YouTube on its own: no session, no player script, nothing from the
+  // app. It is asked first and before anything is awaited — it is usually the one that answers, and
+  // it used to sit behind the app's own hello and the helper's answer, which is a round trip of
+  // waiting for nothing. On a machine still starting up that wait was up to five seconds.
   if (!skip.has('VR')) note(fromVR(videoId))
+
+  // What the app can do is asked alongside the route above, not before it: whether there is an
+  // extension at all, and whether it (or the helper) hands out streams at all.
+  const hasPromise = extension()
+  const hostStreamsPromise = hasPromise.then((v) => (v ? hostStreams() : false), () => false)
+  // Neither wait may hold the listener up once something is already playing: on a machine still
+  // starting up the app's own hello takes seconds, and a route that answered in a fifth of a second
+  // would sit on it for nothing. So both waits let go as soon as the race is won.
+  let wonNow: () => void
+  const wonEarly = new Promise<false>((resolve) => (wonNow = () => resolve(false)))
+  const noLaterThanAnswer = <T>(p: Promise<T>): Promise<T | false> => Promise.race([p, wonEarly])
+
+  const has = await noLaterThanAnswer(hasPromise)
   if (has) {
     const names = SIGNED_IN_CLIENTS.filter((n) => !skip.has(n))
     const best = names.find((n) => n === preferred) ?? names[0]
     if (best) note(fromClient(videoId, best))
   }
+
+  // Masaki or the helper ask yt-dlp, which gets past what the clients below run into.
+  let ytdlp: Promise<Found> | null = null
+  // The link yt-dlp gave last time wouldn't play: ask it again for a new one, which is what it is
+  // for and the one thing that can still save the track.
+  const fresh = staleLinks.delete(videoId)
+  if ((fresh || !skip.has('YTDLP')) && ytdlpReady() && (await noLaterThanAnswer(hostStreamsPromise))) {
+    ytdlp = hostStream(videoId, !!t.live, 120_000, fresh).then((got) => ({ url: got.url, live: !!got.live || isHls(got.url), from: 'YTDLP' }))
+    ytdlp.then(
+      (found) => {
+        if (won) score(true, false)
+        keep(videoId, found)
+      },
+      // A refusal counts even when a cheap route won this track: yt-dlp that keeps refusing is
+      // worth leaving alone for a while whatever else is playing.
+      () => score(false, true),
+    )
+    note(noLaterThan(ytdlp, YTDLP_GRACE, 'yt-dlp'))
+  }
+  // The pair asked above is the whole race: the anonymous route and the signed-in one that gave the
+  // last track's sound, one request each. The signed-in clients left over wait for them to fail
+  // rather than join: every request is one YouTube counts, and two more tracks being readied ahead
+  // would triple it.
   if (!routes.length) throw new Error(first || tr('YouTube не отдал звук'))
 
   let win: Found | null = null

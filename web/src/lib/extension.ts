@@ -297,8 +297,10 @@ export type HostStream = { url: string; expire: number; live?: boolean }
 
 /** [videoId]'s sound from yt-dlp (Masaki's or the helper's), from this browser's IP and YouTube
  *  sign-in; [live], the site knows it for a broadcast. The first time yt-dlp is fetched, hence the
- *  long wait allowed. */
-export function hostStream(videoId: string, live = false, timeoutMs = 120_000): Promise<HostStream> {
+ *  long wait allowed. [fresh]: the link kept for this video wouldn't play, so ask yt-dlp again
+ *  instead of handing back the same one — a link is good for one address and one moment, and a
+ *  refused one is worth a second ask. */
+export function hostStream(videoId: string, live = false, timeoutMs = 120_000, fresh = false): Promise<HostStream> {
   const id = ++seq
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -310,7 +312,7 @@ export function hostStream(videoId: string, live = false, timeoutMs = 120_000): 
       if (answer.error) reject(new Error(answer.error))
       else resolve(answer.value as HostStream)
     })
-    post({ kind: 'yt-stream', id, videoId, live })
+    post({ kind: 'yt-stream', id, videoId, live, fresh })
   })
 }
 

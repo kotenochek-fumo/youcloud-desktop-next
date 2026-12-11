@@ -8,7 +8,7 @@ import ts from 'typescript'
 const tr = (s, ...args) => s.replace(/%s/g, () => String(args.shift()))
 
 /** What the doubles recorded, and what each route is told to do next. */
-const seen = { ytdlp: 0, vr: 0, clients: [], post: 0 }
+const seen = { ytdlp: 0, vr: 0, clients: [], post: 0, fresh: 0 }
 const behaviour = {
   ytdlp: async () => {
     seen.ytdlp++
@@ -48,8 +48,9 @@ function load(extra = {}) {
       extensionHost: () => 'desktop',
       helper: async () => ({ version: '1.1.0' }),
       hostStreams: async () => true,
-      hostStream: async (videoId, live) => {
+      hostStream: async (videoId, live, _timeout, fresh) => {
         seen.ytdlp++
+        if (fresh) seen.fresh++
         await new Promise((done) => setTimeout(done, ytdlpDelay))
         return behaviour.ytdlp(videoId, live)
       },
@@ -135,24 +136,78 @@ const reset = () => {
   assert.match(got.url, /ytdlp\.m4a/, 'yt-dlp in time wins over the cheap route')
 }
 
-// Twice too slow and yt-dlp is left alone for a while: a queue does not pay for it per track.
+// Being slower than a cheap route is not a failure: yt-dlp is still asked for the next track.
+// Counting lateness paused it for minutes on tracks where it was the only route that could answer.
 {
   reset()
   ytdlpDelay = 50
   const yt = load()
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const t = track()
     t.yt.videoId = `aaaaaaaaaa${i}`
     t.id = `yt:t:${t.yt.videoId}`
+    assert.match((await yt.stream(t)).url, /vr\.m4a/, 'the cheap route plays while yt-dlp is late')
+    await new Promise((done) => setTimeout(done, 80))
+  }
+  assert.equal(seen.ytdlp, 3, 'yt-dlp was asked for every one of them, late as it was')
+  const fourth = track()
+  fourth.yt.videoId = 'aaaaaaaaaabd'
+  fourth.id = 'yt:t:aaaaaaaaaabd'
+  const before = seen.ytdlp
+  ytdlpDelay = 1
+  assert.match((await yt.stream(fourth)).url, /ytdlp\.m4a/, 'and it is still asked, so it can win when it is quick')
+  assert.ok(seen.ytdlp > before)
+}
+
+// Twice refused outright and yt-dlp is left alone for a while: a queue does not pay for it per track.
+{
+  reset()
+  behaviour.ytdlp = async () => {
+    throw new Error('yt-dlp has no link for it')
+  }
+  const yt = load()
+  for (let i = 0; i < 2; i++) {
+    const t = track()
+    t.yt.videoId = `aaaaaaaaaa5${i}`
+    t.id = `yt:t:${t.yt.videoId}`
     assert.match((await yt.stream(t)).url, /vr\.m4a/)
+    // The refusal arrives when yt-dlp gets back, not when the cheap route already played.
     await new Promise((done) => setTimeout(done, 80))
   }
   const before = seen.ytdlp
   const third = track()
-  third.yt.videoId = 'aaaaaaaaaabb'
-  third.id = 'yt:t:aaaaaaaaaabb'
+  third.yt.videoId = 'aaaaaaaaaa5c'
+  third.id = 'yt:t:aaaaaaaaaa5c'
   assert.match((await yt.stream(third)).url, /vr\.m4a/)
-  assert.equal(seen.ytdlp, before, 'a third track does not wait on yt-dlp after it failed twice')
+  assert.equal(seen.ytdlp, before, 'a third track does not wait on yt-dlp after it refused twice')
+}
+
+// The queue the listener actually has: yt-dlp is late on the tracks a cheap route plays, and the
+// track only yt-dlp can play still gets its sound. Counting lateness paused yt-dlp for minutes and
+// these tracks were skipped with "won't play in this browser".
+{
+  reset()
+  ytdlpDelay = 50
+  const yt = load()
+  for (let i = 0; i < 4; i++) {
+    const t = track()
+    t.yt.videoId = `aaaaaaaaaa9${i}`
+    t.id = `yt:t:${t.yt.videoId}`
+    assert.match((await yt.stream(t)).url, /vr\.m4a/)
+    await new Promise((done) => setTimeout(done, 80))
+  }
+  // Now a track the cheap routes refuse: yt-dlp is the only one left, and it must still be asked.
+  behaviour.vr = async () => ({ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you\u2019re not a bot' } })
+  behaviour.ytdlp = async () => {
+    await new Promise((done) => setTimeout(done, 5_000))
+    return { url: 'https://example.test/only-ytdlp.m4a?expire=99999999999', expire: 99999999999000, live: false }
+  }
+  ytdlpDelay = 5_000
+  const hard = track()
+  hard.yt.videoId = 'aaaaaaaaaa9z'
+  hard.id = 'yt:t:aaaaaaaaaa9z'
+  const got = await yt.stream(hard)
+  assert.match(got.url, /only-ytdlp\.m4a/, 'the track only yt-dlp can play is played, not skipped')
 }
 
 // Every route refuses: what the listener hears is the first refusal, the one they can act on.
@@ -186,6 +241,24 @@ const reset = () => {
   assert.ok(seen.clients.includes('WEB_EMBEDDED'), 'and the clients are worked through, not given up on')
 }
 
+// A yt-dlp link that wouldn't play is not the end of the track: yt-dlp is asked again, this time
+// for a fresh link. Writing the track off after one refused link is what made the queue skip tracks
+// with "won't play in this browser" while yt-dlp could still hand one over.
+{
+  reset()
+  ytdlpDelay = 1
+  const yt = load()
+  const t = track()
+  const first = await yt.stream(t)
+  assert.match(first.url, /ytdlp\.m4a/, 'yt-dlp answers first')
+  assert.ok(yt.streamFailed(t.yt.videoId), 'a refused link leaves another route to try')
+  const before = seen.ytdlp
+  const again = await yt.stream(t)
+  assert.match(again.url, /ytdlp\.m4a/, 'the track is asked of yt-dlp again rather than given up on')
+  assert.ok(seen.ytdlp > before, 'and it really was asked a second time')
+  assert.equal(seen.fresh, 1, 'the second ask says the kept link was refused, so yt-dlp makes a new one')
+}
+
 // A broadcast is a broadcast whichever route found it.
 {
   reset()
@@ -197,6 +270,31 @@ const reset = () => {
   assert.match(got.url, /live\.m3u8/)
   assert.equal(got.live, true, 'a broadcast found as one marks the track live')
   assert.equal(t.live, true)
+}
+
+// The app being slow to answer about itself must not hold the listener up. The anonymous route asks
+// YouTube by itself and used to be asked only after the app's hello and the helper's answer — on a
+// machine still starting, seconds of waiting for something that was already in hand.
+{
+  reset()
+  const slow = new Promise((done) => setTimeout(done, 400))
+  const yt = load({
+    extension: {
+      extension: async () => {
+        await slow
+        return '0.9.0'
+      },
+      hostStreams: async () => {
+        await slow
+        return true
+      },
+    },
+  })
+  const started = Date.now()
+  const got = await yt.stream(track())
+  const took = Date.now() - started
+  assert.match(got.url, /vr\.m4a/, 'the cheap route plays')
+  assert.ok(took < 250, `the app's slow hello must not be waited for (took ${took} ms)`)
 }
 
 console.log('YouTube routes: first answer wins, yt-dlp grace and cooldown, late link kept, refusal kept, broadcast marked passed')
