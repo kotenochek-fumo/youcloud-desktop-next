@@ -438,6 +438,15 @@ export const EN: Record<string, string> = {
   'Показывать, что я слушаю': "Show what I'm playing",
   'Друзья видят твой трек в реальном времени': 'Friends see your track in real time',
   'Выйти из YouCloud': 'Sign out of YouCloud',
+  'Удалить аккаунт': 'Delete account',
+  'Уйдут профиль, друзья, то, что ты играешь, переписка и код восстановления. На этом телефоне останется всё остальное: входы в сервисы, кэш, оформление. Это не отменить.':
+    'Your profile, friends, what you play, your messages and your recovery code will be gone. Everything else on this phone stays: service sign-ins, the cache, the look. This cannot be undone.',
+  'Пароль от аккаунта': 'The account password',
+  'Удалить навсегда': 'Delete for good',
+  'Удаляю…': 'Deleting…',
+  'Аккаунт удалён': 'Account deleted',
+  'Неверный пароль': 'Wrong password',
+  'Отмена': 'Cancel',
   'Друзья и витрина': 'Friends and showcase',
   'Сервисы': 'Services',
   'Токены хранятся только в этом браузере и уходят только в свой сервис — через Worker или расширение.':

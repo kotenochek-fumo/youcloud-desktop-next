@@ -6,7 +6,7 @@
   import { shown } from '../lib/shownServices.svelte'
   import LocalFolders from '../components/LocalFolders.svelte'
   import { openLink } from '../lib/links'
-  import { avatarUrl, setShareListening, shownName, signOut, social, socialMessage, type ShowcaseItem } from '../lib/social.svelte'
+  import { avatarUrl, deleteAccount, setShareListening, shownName, signOut, social, socialMessage, type ShowcaseItem } from '../lib/social.svelte'
   import AccountForm from '../components/AccountForm.svelte'
   import { accounts } from '../lib/accounts.svelte'
   import { desktopHost, tidalSignIn } from '../lib/extension'
@@ -173,6 +173,37 @@
       ? tr('Сначала ищет на SoundCloud (с допуском несовпадения имени канала), при отсутствии — YouTube и Яндекс')
       : tr('Сначала ищет на YouTube Music, при отсутствии — SoundCloud и Яндекс')
   })
+
+  // Deleting the account is asked for, then confirmed with the password — the only proof there is
+  // when an account has no mail behind it. The card asks in place so the listener stays on the
+  // screen they were on and reads what they are about to lose.
+  let deleting = $state(false)
+  let deletePassword = $state('')
+  let deleteBusy = $state(false)
+  let deleteError = $state('')
+
+  function closeDelete() {
+    deleting = false
+    deletePassword = ''
+    deleteError = ''
+    deleteBusy = false
+  }
+
+  async function confirmDelete(e: SubmitEvent) {
+    e.preventDefault()
+    if (!deletePassword) return
+    deleteBusy = true
+    deleteError = ''
+    try {
+      await deleteAccount(deletePassword)
+      closeDelete()
+      toast(tr('Аккаунт удалён'))
+    } catch (err) {
+      deleteError = socialMessage(err)
+    } finally {
+      deleteBusy = false
+    }
+  }
 </script>
 
   {#snippet ytDiag()}
@@ -228,7 +259,33 @@
       </div>
       <div class="row-actions">
         <button class="btn text" onclick={() => signOut()}>{tr('Выйти из YouCloud')}</button>
+        <button class="btn text danger" onclick={() => (deleting = true)}>{tr('Удалить аккаунт')}</button>
       </div>
+      {#if deleting}
+        <form class="delete-box" onsubmit={confirmDelete}>
+          <span class="overline">{tr('Удалить аккаунт')}</span>
+          <p class="muted small-note">
+            {tr('Уйдут профиль, друзья, то, что ты играешь, переписка и код восстановления. На этом телефоне останется всё остальное: входы в сервисы, кэш, оформление. Это не отменить.')}
+          </p>
+          <label class="field">
+            <Icon name="lock" size={20} />
+            <input
+              type="password"
+              bind:value={deletePassword}
+              placeholder={tr('Пароль от аккаунта')}
+              autocomplete="current-password"
+              disabled={deleteBusy}
+            />
+          </label>
+          {#if deleteError}<p class="muted small-note bad">{deleteError}</p>{/if}
+          <div class="row-actions">
+            <button class="btn tonal small" type="submit" disabled={deleteBusy || !deletePassword}>
+              {deleteBusy ? tr('Удаляю…') : tr('Удалить навсегда')}
+            </button>
+            <button class="btn text small" type="button" onclick={closeDelete}>{tr('Отмена')}</button>
+          </div>
+        </form>
+      {/if}
     {:else}
       <span class="overline">{tr('Аккаунт YouCloud')}</span>
       <h2 class="headline title acc-title">{tr('Друзья и витрина')}</h2>
@@ -658,5 +715,47 @@
 
   .gh {
     margin-top: 16px;
+  }
+
+  /* Удаление аккаунта: то же поле, что и в форме входа, и красный для того, что не отменить. */
+  .btn.text.danger {
+    color: var(--error);
+  }
+  .delete-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 14px;
+    border: 1px solid color-mix(in oklab, var(--error) 45%, transparent);
+    border-radius: var(--r-l);
+  }
+  .delete-box .row-actions {
+    margin-top: 4px;
+  }
+  .delete-box .bad {
+    color: var(--error);
+  }
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 52px;
+    padding: 0 16px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--outline-variant);
+    color: var(--on-surface-variant);
+  }
+  .field:focus-within {
+    border-color: var(--primary);
+  }
+  .field input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    font-size: 16px;
+    color: var(--on-surface);
   }
 </style>

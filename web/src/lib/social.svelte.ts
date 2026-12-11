@@ -109,7 +109,17 @@ export function socialMessage(e: unknown): string {
       return tr('Слишком много попыток. Попробуй чуть позже')
     case 'email_address_invalid':
       return tr('Сервер не принял ник')
+    case '28P01':
+    case 'wrong_password':
+      return tr('Неверный пароль')
+    case 'P0001':
+      if (err?.message?.includes('pgcrypto')) return tr('Сервер ещё не готов удалять аккаунты')
+      break
   }
+  if (err?.message?.includes('does not exist') && err?.message?.includes('delete_account')) {
+    return tr('Сервер ещё не готов удалять аккаунты: обнови его')
+  }
+  if (err?.message?.includes('wrong password')) return tr('Неверный пароль')
   if (err?.status === 429) return tr('Слишком много попыток. Попробуй чуть позже')
   if (err?.message?.includes('Failed to fetch')) return tr('Нет связи с сервером')
   return err?.message || tr('Что-то пошло не так')
@@ -167,6 +177,21 @@ export async function signUp(nick: string, password: string, name: string, color
 
 export async function signOut() {
   await tellStopped()
+  await supabase.auth.signOut()
+}
+
+/**
+ * Deletes the listener's own account for good: profile, friends, what they play, messages, the
+ * recovery code and the avatar. The database checks the password again before it does it — an
+ * account is a nick and a password with no mail behind it, so the password is the only proof the
+ * person holding the phone is the person the account belongs to. What is left on this phone (the
+ * services signed into, the caches, the look) is none of it and stays.
+ */
+export async function deleteAccount(password: string) {
+  const { error } = await supabase.rpc('delete_account', { password })
+  if (error) throw error
+  // The row is gone but the token this browser holds isn't: without signing out the site keeps
+  // showing an account that no longer exists until the token runs out on its own.
   await supabase.auth.signOut()
 }
 
