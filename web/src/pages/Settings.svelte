@@ -563,13 +563,13 @@
     margin-top: 8px;
   }
   /* Cards in a row grow to the same height: a short one used to leave a hole under itself, and the
-     page read as a scatter of tiles rather than sections. */
+     page read as a scatter of tiles rather than sections. Nothing may opt out of that — a card left
+     to its own height, next to one twice as tall, is what made this page look broken. */
   .grid {
     margin-top: 32px;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
     gap: 20px;
-    align-items: start;
   }
   .wide {
     grid-column: 1 / -1;
