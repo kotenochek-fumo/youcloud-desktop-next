@@ -1,5 +1,7 @@
 // Short messages above the player — what went wrong, what just happened — as the app's toasts.
 
+import { tr } from './i18n.svelte'
+
 export const toasts = $state<{ id: number; text: string }[]>([])
 
 let seq = 0
@@ -41,4 +43,25 @@ function drop(id: number) {
   timers.delete(id)
 }
 
-export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
+/**
+ * What to tell the listener about [e].
+ *
+ * A media element answers with a DOMException whose message is the browser's own string, not ours:
+ * «не играет: The operation is not supported.» is WebKitGTK saying it was asked to play an element
+ * with nothing to play, and the listener was handed the browser's English in the middle of a
+ * Russian sentence. Those few are said in our words; everything else keeps its own message, which
+ * is usually the service's and is something the listener can act on.
+ */
+export const reason = (e: unknown): string => {
+  if (e instanceof DOMException) {
+    switch (e.name) {
+      case 'NotSupportedError':
+        return tr('Браузер не смог это зазвучать')
+      case 'NotReadableError':
+        return tr('Браузер не дал почитать звук')
+      case 'EncodingError':
+        return tr('Браузер не понял этот звук')
+    }
+  }
+  return e instanceof Error ? e.message : String(e)
+}

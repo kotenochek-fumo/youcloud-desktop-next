@@ -498,6 +498,11 @@ function attach(el: HTMLAudioElement, s: live.Stream, startAt: number, fatal: (e
     return h
   }
   const url = reach(s.url)
+  // Nothing to point the element at: a route that answered with an empty link. Setting no source
+  // leaves the element at NETWORK_EMPTY, where play() answers with the browser's own "the operation
+  // is not supported" and readyToPlay waits out its whole clock for an error that already happened.
+  // Saying so here sends the track to the next route at once.
+  if (!url) throw new Error(tr('сервис не отдал звук по ссылке'))
   // Asked for in CORS where that is allowed, so the full player's wave may hear it (lib/hearing.ts).
   el.crossOrigin = readable(url) ? 'anonymous' : null
   el.src = url
@@ -597,6 +602,14 @@ async function loadCurrent(autoplay: boolean, startAt = 0, retry = 0, source?: (
       // The media element's own error event is what knows the next route, and it speaks for the
       // source it is holding: when it has, play()'s rejection says the same thing and stays quiet.
       if (playingStream && audio.error) return
+      // The browser refused the element outright rather than the source: it was handed nothing to
+      // play. That is not the track's fault and the listener can do nothing with it, so the track is
+      // asked for again the way a refused route is, instead of being written off in the browser's
+      // own words.
+      if (t && playingStream && e instanceof DOMException && e.name === 'NotSupportedError') {
+        recover(t, e)
+        return
+      }
       if (t?.sc && playingStream && !(e instanceof DOMException && e.name === 'NotAllowedError')) recover(t, e)
       else if (t) failed(t, e)
       else toast(reason(e))
@@ -742,8 +755,15 @@ function prepare(t: Track): Ready {
       if (!directFailed(url) && !readingRefused(url)) live.streamFailed(t)
       letGo(r)
     }
-    r.hls = attach(el, s, 0, (e) => (el === audio ? loaded === t.id && recover(t, e) : refused()))
-    el.addEventListener('error', () => el !== audio && refused())
+    try {
+      r.hls = attach(el, s, 0, (e) => (el === audio ? loaded === t.id && recover(t, e) : refused()))
+      el.addEventListener('error', () => el !== audio && refused())
+    } catch {
+      // Nothing to point the element at: the same refusal, told early rather than by a media element
+      // that was never given a source. Nobody awaits this promise, so it has to be answered here.
+      refused()
+      return
+    }
     // The next one waits until this one has enough to start on, or has failed.
     await new Promise<void>((settled) => {
       const timer = setTimeout(settled, 20_000)
@@ -894,7 +914,14 @@ export function toggle() {
       loadCurrent(true)
       return
     }
-    audio.play().catch((e) => failed(t, e))
+    // An element whose source fell out answers play() with the browser's own "the operation is not
+    // supported" — nothing about the track and nothing the listener can do about it. Asking for the
+    // track again is what actually helps, so that one answer is spent on a fresh load rather than
+    // shown as a failure.
+    audio.play().catch((e) => {
+      if (e instanceof DOMException && e.name === 'NotSupportedError') loadCurrent(true, player.position)
+      else failed(t, e)
+    })
     fadePause(false)
   } else {
     audio.pause()

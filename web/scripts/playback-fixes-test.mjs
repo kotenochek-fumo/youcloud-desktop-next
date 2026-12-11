@@ -12,11 +12,15 @@ function loadToast() {
   const exports = {};
   vm.runInNewContext(outputText, {
     exports,
-    require: () => ({}),
+    require: () => ({ tr: (s) => s }),
     $state: (x) => x,
     $derived: (x) => x,
     setTimeout: () => 0,
     clearTimeout: () => {},
+    // The module checks `instanceof`, so the values it compares against have to be the very
+    // constructors the test hands it: a vm gets its own Error and DOMException otherwise.
+    Error,
+    DOMException,
   });
   return exports;
 }
@@ -114,4 +118,19 @@ toasts.toast('a fourth');
 assert.ok(toasts.toasts.length <= 3, 'never more than a handful at once: ' + toasts.toasts.length);
 assert.equal(toasts.toasts.map((x) => x.text).join('|'), 'another one|a third|a fourth', 'the newest stay, the oldest went');
 
-console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing, toast pile-up passed')
+// What the browser itself answers is not something to hand the listener: WebKitGTK says "The
+// operation is not supported." when asked to play an element with nothing to play, and that English
+// arrived in the middle of a Russian «не играет: …». The media element's own refusals are said in
+// our words; a service's message keeps its own text, since that is what the listener can act on.
+{
+  const dom = readFileSync(new URL('../src/lib/toast.svelte.ts', import.meta.url), 'utf8');
+  assert.match(dom, /case 'NotSupportedError'/, 'the browser\'s "not supported" is translated');
+  assert.match(read('../src/lib/state.svelte.ts'), /name === 'NotSupportedError'\) loadCurrent/, 'and pressing play on an emptied element asks for the track again instead of failing');
+  const t = loadToast();
+  const notSupported = new DOMException('The operation is not supported.', 'NotSupportedError');
+  assert.equal(t.reason(notSupported), 'Браузер не смог это зазвучать', 'the browser string never reaches the toast');
+  assert.ok(!/operation is not supported/i.test(t.reason(notSupported)), 'no browser English left in the message');
+  assert.equal(t.reason(new Error('403 Forbidden')), '403 Forbidden', "a service's own words are kept");
+}
+
+console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing, toast pile-up, browser refusals passed')
