@@ -6,7 +6,11 @@
 use std::{io, sync::Arc};
 
 use bytes::Bytes;
-use futures_util::{future::BoxFuture, stream::BoxStream, Stream, StreamExt, TryStreamExt};
+use futures_util::{
+    future::BoxFuture,
+    stream::{self, BoxStream},
+    Stream, StreamExt, TryStreamExt,
+};
 use http::{header, HeaderMap, HeaderName, HeaderValue, Method};
 use regex::{Captures, Regex};
 use url::Url;
@@ -101,6 +105,73 @@ fn fail(status: u16, message: &str) -> Reply {
 fn is_playlist(headers: &HeaderMap, path: &str) -> bool {
     let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     ct.to_ascii_lowercase().contains("mpegurl") || path.ends_with(".m3u8")
+}
+
+/// A whole track, fetched in pieces of this and handed over as one file. YouTube answers a request
+/// for the whole of a file at a crawl — a track this way takes a minute and a half — while the same
+/// bytes asked for as a piece are there in a fifth of a second.
+const WINDOW: u64 = 512 * 1024;
+/// How many pieces are on their way at once. The player is waiting on the front of the file, so the
+/// pieces go out together and are handed over in order.
+const WINDOW_AHEAD: usize = 8;
+
+/// Whether [host] is one of YouTube's stream hosts.
+fn is_googlevideo(host: &str) -> bool {
+    host == "googlevideo.com" || host.ends_with(".googlevideo.com")
+}
+
+/// Where an open-ended `bytes=N-` starts: a seek, which a player does send, as opposed to the whole
+/// file it asks for by asking for nothing. None for a request with no Range at all.
+fn open_start(headers: &HeaderMap) -> Option<u64> {
+    let spec = headers.get(header::RANGE).and_then(|v| v.to_str().ok())?.strip_prefix("bytes=")?;
+    let last = spec.split(',').last()?.trim();
+    let (start, end) = last.split_once('-')?;
+    if !end.is_empty() || start.is_empty() {
+        return None;
+    }
+    start.parse().ok()
+}
+
+/// The length of a stream, from the `Content-Range` of the one-byte ask that asks for it.
+fn total_of(headers: &HeaderMap) -> Option<u64> {
+    let spec = headers.get(header::CONTENT_RANGE).and_then(|v| v.to_str().ok())?;
+    spec.rsplit('/').next()?.parse().ok()
+}
+
+/// One piece of a stream: [from..=to], asked for on its own, with the answer's own headers.
+async fn window(upstream: &Arc<dyn Upstream>, target: &str, base: &HeaderMap, from: u64, to: u64) -> Result<(HeaderMap, Bytes), String> {
+    let mut headers = base.clone();
+    let spec = HeaderValue::from_str(&format!("bytes={from}-{to}")).map_err(|e| e.to_string())?;
+    headers.insert(header::RANGE, spec);
+    let ask = UpstreamRequest { method: Method::GET, url: target.to_owned(), headers, body: None };
+    let reply = upstream.send(ask).await.map_err(|e| format!("window {from}: {e}"))?;
+    if !(200..300).contains(&reply.status) {
+        return Err(format!("window {from}: upstream {}", reply.status));
+    }
+    let bytes = reply.body.collect().await.map_err(|e| format!("window {from}: broke off: {e}"))?;
+    Ok((reply.headers, bytes))
+}
+
+/// The first piece of [target], asked for one byte of: its headers say how long the whole of it is
+/// and what kind of file it is, which is all a player that asked for nothing by range needs.
+async fn probe(upstream: &Arc<dyn Upstream>, target: &str, base: &HeaderMap) -> Result<(HeaderMap, u64), String> {
+    let (headers, _) = window(upstream, target, base, 0, 0).await?;
+    let total = total_of(&headers).ok_or_else(|| "no length in the answer".to_owned())?;
+    Ok((headers, total))
+}
+
+/// [from..total] of [target], in pieces asked a few at a time and handed over in order.
+fn streamed(upstream: Arc<dyn Upstream>, target: String, base: HeaderMap, from: u64, total: u64) -> Body {
+    let pieces: Vec<(u64, u64)> = (from..total).step_by(WINDOW as usize).map(|start| (start, (start + WINDOW - 1).min(total - 1))).collect();
+    let parts = stream::iter(pieces)
+        .map(move |(from, to)| {
+            let upstream = upstream.clone();
+            let target = target.clone();
+            let base = base.clone();
+            async move { window(&upstream, &target, &base, from, to).await.map(|(_, bytes)| bytes).map_err(io::Error::other) }
+        })
+        .buffered(WINDOW_AHEAD);
+    Body::from_stream(parts)
 }
 
 /// [reply] with its body replaced by [text]: length and encoding no longer hold.
@@ -213,7 +284,7 @@ impl Relay {
         let body = has_body.then(|| req.body.clone());
         let search = query_of(&req.url);
         let target = format!("https://{host}{path}{search}");
-        let ask = UpstreamRequest { method: req.method.clone(), url: target.clone(), headers, body: body.clone() };
+        let ask = UpstreamRequest { method: req.method.clone(), url: target.clone(), headers: headers.clone(), body: body.clone() };
         let upstream = match self.upstream.send(ask).await {
             Ok(r) => r,
             Err(e) => {
@@ -223,6 +294,17 @@ impl Relay {
                 };
             }
         };
+
+        // A webview's `<audio>` asks for a track with no Range at all, and YouTube's stream hosts
+        // answer that one at a crawl: a whole track takes a minute and a half, so the listener sits
+        // on a still clock and the track looks dead. The same bytes, asked for in pieces, are there
+        // in a second — so the whole of such a file is asked for in pieces and handed over as one
+        // answer, the front of it first, and the player starts while the rest is still on its way.
+        if upstream.status == 403 && req.method == Method::GET && is_googlevideo(&host) {
+            if let Some(reply) = self.whole_of(&target, &headers, open_start(&req.headers)).await {
+                return reply;
+            }
+        }
 
         let mut out = upstream;
         for name in &self.policy.drop {
@@ -258,7 +340,26 @@ impl Relay {
         out
     }
 
-    /// The same request through the public Worker, which answers in its own `/x/` terms.
+    /// [target] whole, though its host answers no request for the whole of it: one byte first, for
+    /// its length and kind, then the file in pieces. None when even that first byte is refused —
+    /// the refusal the listener hears is then the one the service gave.
+    async fn whole_of(&self, target: &str, base: &HeaderMap, start: Option<u64>) -> Option<Reply> {
+        let (found, total) = probe(&self.upstream, target, base).await.ok()?;
+        let from = start.unwrap_or(0).min(total.saturating_sub(1));
+        let mut out = HeaderMap::new();
+        if let Some(v) = found.get(header::CONTENT_TYPE) {
+            out.insert(header::CONTENT_TYPE, v.clone());
+        }
+        out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        out.insert(header::CONTENT_LENGTH, HeaderValue::from_str(&(total - from).to_string()).ok()?);
+        // Always a partial answer, saying which part it is: a webview that asked for the whole of a
+        // file reads it the same way either way, and says so when it was asked in CORS.
+        out.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {}-{}/{}", from, total - 1, total)).ok()?);
+        let body = streamed(Arc::clone(&self.upstream), target.to_owned(), base.clone(), from, total);
+        Some(Reply { status: 206, headers: out, body })
+    }
+
+
     async fn fall_back(&self, req: &Incoming, base: &str, host_path: &str, body: Option<Bytes>, prefix: &str) -> Reply {
         let mut headers = req.headers.clone();
         headers.remove(header::ORIGIN);
