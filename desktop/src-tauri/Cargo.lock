@@ -6682,6 +6682,7 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "url",
  "vergen",
+ "webkit2gtk",
  "windows-sys 0.61.2",
 ]
 

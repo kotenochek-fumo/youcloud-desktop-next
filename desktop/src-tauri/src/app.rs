@@ -71,7 +71,51 @@ fn origins() -> Vec<String> {
     o
 }
 
+/// The AppImage's own GStreamer hook points the plugin scanner and the PTP helper at
+/// `$APPDIR/usr/lib/gstreamer1.0/gstreamer-1.0/…`, a path linuxdeploy never creates — in an AppImage
+/// they end up next to the plugins, in `$APPDIR/usr/lib/gstreamer-1.0/`. GStreamer then prints
+/// "External plugin loader failed" on every start and falls back to loading plugins without its
+/// scanner. Both variables are corrected where they point at nothing and the helper sits beside the
+/// plugins instead.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+fn fix_gstreamer_helper_paths() {
+    for (var, helper) in [
+        ("GST_PLUGIN_SCANNER_1_0", "gst-plugin-scanner"),
+        ("GST_PTP_HELPER_1_0", "gst-ptp-helper"),
+    ] {
+        let Some(set) = std::env::var_os(var) else { continue };
+        let pointed = PathBuf::from(&set);
+        if pointed.exists() {
+            continue;
+        }
+        let plugins = match std::env::var_os("GST_PLUGIN_PATH_1_0") {
+            Some(dir) => PathBuf::from(dir),
+            None => continue,
+        };
+        let beside = plugins.join(helper);
+        if beside.exists() {
+            std::env::set_var(var, beside);
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd"
+)))]
+fn fix_gstreamer_helper_paths() {}
+
 pub fn run() {
+    fix_gstreamer_helper_paths();
     let selftest = selftest::script();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -154,7 +198,29 @@ pub fn run() {
                     }
                 });
             }
-            window.build()?;
+            let window = window.build()?;
+            // On Linux the page runs in a separate program, the web process. When it dies — a codec
+            // bug, the memory limit, a plugin it can't load — WebKit leaves the window showing a page
+            // that answers to nothing: the listener is left with a picture of the app and no app.
+            // Reloading hands it a fresh web process, which is what the listener would do by hand if
+            // they knew what had happened. Windows and macOS are left alone: there the page lives in
+            // the app's own process, so a dead page means a dead app and there is nothing to reload.
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "dragonfly",
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "netbsd"
+            ))]
+            {
+                use webkit2gtk::WebViewExt;
+                let _ = window.with_webview(|webview| {
+                    webview.inner().connect_web_process_terminated(|view, reason| {
+                        eprintln!("youcloud: the web process died ({reason:?}) — reloading the page");
+                        view.reload();
+                    });
+                });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
