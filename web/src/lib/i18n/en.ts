@@ -246,7 +246,7 @@ export const EN: Record<string, string> = {
   'Незнакомое': 'Unfamiliar',
   'Популярное': 'Popular',
   'Браузер ждёт нажатия: нажми ▶': 'The browser is waiting for a click: press ▶',
-  '«%s» не играет в этом браузере — дальше': '“%s” won\'t play in this browser — skipping',
+  '«%s» не играет — дальше': '“%s” won\'t play — skipping',
   '«%s» не играет: %s': '“%s” won\'t play: %s',
   'сервис не отдал звук по ссылке': "the service didn't serve the audio at its link",
   'поток оборвался': 'the stream broke off',

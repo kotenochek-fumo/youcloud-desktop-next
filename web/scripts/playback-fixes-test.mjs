@@ -133,4 +133,26 @@ assert.equal(toasts.toasts.map((x) => x.text).join('|'), 'another one|a third|a 
   assert.equal(t.reason(new Error('403 Forbidden')), '403 Forbidden', "a service's own words are kept");
 }
 
-console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing, toast pile-up, browser refusals passed')
+// A track the service won't hand over must not stop the queue. This was written for YouTube alone
+// (`t.yt &&`), so a SoundCloud track refused by account or region — the usual answer without a
+// sign-in — ended the queue on a still clock: the listener pressed play on a playlist, heard two
+// tracks, and the app looked dead. Any service's refusal skips on; five in a row still stops it,
+// so a queue where nothing plays doesn't run itself to its end one toast at a time.
+assert.match(state, /if \(wantPlay && passedOver < 5 && player\.index < player\.queue\.length - 1\)/, 'a refused track skips on whatever service it came from')
+assert.doesNotMatch(state, /if \(t\.yt && wantPlay && passedOver/, 'no service is left to stop the queue on its own')
+assert.match(read('../src/lib/i18n/en.ts'), /'«%s» не играет — дальше'/, 'and the toast says it in both languages')
+
+// The next tracks are made ready while one plays. The plan ran as soon as the clock started, and
+// it dropped the track that had just become the current one — a stream the services had already
+// spent five seconds finding, thrown away a moment before the player needed it. The listener heard
+// that five seconds as the next track taking forever.
+assert.match(state, /const current = player\.queue\[player\.index\]/, 'the plan keeps the track that is now current')
+assert.match(state, /if \(!want\.includes\(r\.id\) && r\.id !== current\) letGo\(r\)/, 'and drops only what really came spare')
+// A stream known ahead of time is worth taking even when its buffer hasn't arrived: asking the
+// service again buys the same link a second later and nothing else.
+assert.doesNotMatch(state, /if \(!r\.el \|\| Date\.now\(\) - r\.at > FRESH\)/, 'an entry with no element is not thrown away for that')
+assert.match(state, /if \(!ready\.stream\) await ready\.found/, "a stream still being asked for is waited for, not asked for twice")
+assert.match(state, /kept = ready\.stream/, 'and a stream already found is taken as it is')
+assert.match(state, /const s = kept \?\? \(await \(source \? source\(\) : live\.stream\(t\)\)\)/, 'and the service is not asked again for it')
+
+console.log('Playback fixes: Last.fm card shell, YouTube re-check, Spotify session check, service warm-up, ahead-prep, position beat, sleep ticker, sp_dc parsing, toast pile-up, browser refusals, queue keeps going past a refused track, ahead-prep keeps the current track passed')

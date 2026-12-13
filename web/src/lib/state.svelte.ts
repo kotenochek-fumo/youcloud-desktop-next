@@ -384,7 +384,29 @@ export const player = $state({
 
 export const currentTrack = (): Track | undefined => (player.queue.length ? trackOf(player.queue[player.index]) : undefined)
 
+// What the player did, newest last, so a self-test can say why a track didn't start. A self-test
+// asks for it by making `__yctrace` an array; with nothing listening, not even the line is built.
+const yctrace = (what: string) => {
+  const trace: string[] | undefined = (window as any).__yctrace
+  if (!Array.isArray(trace)) return
+  trace.push(`+${Math.round(performance.now())} ${what}`)
+  if (trace.length > 2000) trace.shift()
+}
+
 let audio = sound()
+
+// Which element is really the player's right now, for the self-tests that have to seek to a
+// track's end. Read once, by whoever asks: nothing is built while nobody looks.
+Object.defineProperty(window, '__ycdiag', {
+  configurable: true,
+  get: () => ({
+    get audio() { return audio },
+    get loaded() { return loaded },
+    player,
+    ahead: () => [...ahead.keys()],
+    track: () => currentTrack(),
+  }),
+})
 /** The <audio> playing now (one made ready ahead takes over when its track comes): what the full
  *  player's wave listens to. */
 export const playingSound = (): HTMLAudioElement => audio
@@ -450,6 +472,7 @@ function sound(): HTMLAudioElement {
     if (!sleepTrackEnded()) next(true)
   })
   on('error', () => {
+    yctrace(`media error code=${el.error?.code} msg=${String(el.error?.message)} src=${String(el.currentSrc || el.src).slice(0, 90)}`)
     const t = currentTrack()
     if (t && loaded === t.id && !hls) recover(t, new Error(el.error?.code === 4 ? tr('сервис не отдал звук по ссылке') : tr('поток оборвался')))
   })
@@ -535,6 +558,7 @@ function readyToPlay(el: HTMLAudioElement): Promise<void> {
 }
 
 function detach() {
+  yctrace(`detach loaded=${loaded}`)
   hls?.destroy()
   hls = null
   audio.pause()
@@ -553,6 +577,9 @@ export function resyncSpotifySource() {
 async function loadCurrent(autoplay: boolean, startAt = 0, retry = 0, source?: () => Promise<live.Stream>) {
   const t = currentTrack()
   const seq = ++loadSeq
+  const startedAt = performance.now()
+  const lap = (what: string) => yctrace(`${what} +${Math.round(performance.now() - startedAt)}ms`)
+  lap(`load seq=${seq} id=${t?.id} retry=${retry} autoplay=${autoplay} source=${!!source}`)
   // The listener skipped ahead, or the track failed: a fade that was on its way is off with it.
   endFade()
   attempt = retry
@@ -573,10 +600,28 @@ async function loadCurrent(autoplay: boolean, startAt = 0, retry = 0, source?: (
   try {
     if (!t) return
     const ready = retry ? null : take(t.id)
-    if (ready && (await takeOver(ready, startAt, autoplay, seq))) return
-    const s = await (source ? source() : live.stream(t))
-    if (seq !== loadSeq) return
+    lap(`take seq=${seq} ready=${!!ready?.el} stream=${!!ready?.stream}`)
+    let handed = false
+    if (ready?.el) handed = await takeOver(ready, startAt, autoplay, seq)
+    if (handed) return
+    // A stream the services already spent seconds finding is worth more than a second ask: where
+    // the ask is still on its way it is waited for rather than run twice, and where only the buffer
+    // failed to arrive the link is taken as it is. Where the element itself refused it, that link
+    // had its chance and a fresh one is asked for.
+    let kept: live.Stream | null = null
+    if (ready && !ready.el) {
+      if (!ready.stream) await ready.found
+      kept = ready.stream
+    }
+    if (ready && !kept) letGo(ready)
+    const s = kept ?? (await (source ? source() : live.stream(t)))
+    lap(`stream seq=${seq} found=${!!s} from=${(s as any)?.from ?? '-'} cors=${readable(String(s?.url ?? ''))}`)
+    if (seq !== loadSeq) {
+      yctrace(`load seq=${seq} superseded by ${loadSeq}`)
+      return
+    }
     if (!s) {
+      yctrace(`load seq=${seq} no stream -> silent`)
       // The design's stand-in tracks: no sound, only time passing.
       silent = true
       player.loading = false
@@ -589,15 +634,21 @@ async function loadCurrent(autoplay: boolean, startAt = 0, retry = 0, source?: (
     playingStream = s
     player.quality = s.quality ?? null
     if (!retry && s.preview) toast(tr('SoundCloud даёт только отрывок этого трека'))
+    lap(`load seq=${seq} attach ${String(reach(s.url)).slice(0, 110)} hls=${s.hls} preview=${!!s.preview}`)
     hls = attach(audio, s, startAt, (e) => seq === loadSeq && recover(t, e))
     loaded = t.id
     if (autoplay) {
       await readyToPlay(audio)
       // A source that has already said it failed is not asked to play: its error event has sent the
       // track the other way, and asking anyway only adds a second, louder failure on top of that one.
-      if (seq === loadSeq && !audio.error) await audio.play()
+      if (seq === loadSeq && !audio.error) {
+        lap(`load seq=${seq} play rs=${audio.readyState}`)
+        await audio.play()
+        lap(`load seq=${seq} played t=${Math.round(audio.currentTime * 10) / 10}`)
+      }
     }
   } catch (e) {
+    yctrace(`load seq=${seq} threw ${String((e as Error)?.name ?? e)} ${String((e as Error)?.message ?? e)}`)
     if (seq === loadSeq && !(e instanceof DOMException && e.name === 'AbortError')) {
       // The media element's own error event is what knows the next route, and it speaks for the
       // source it is holding: when it has, play()'s rejection says the same thing and stays quiet.
@@ -624,6 +675,7 @@ async function loadCurrent(autoplay: boolean, startAt = 0, retry = 0, source?: (
  * can be refused when fetched).
  */
 function recover(t: Track, e: unknown) {
+  yctrace(`recover id=${t.id} attempt=${attempt} err=${String((e as Error)?.message ?? e)}`)
   // Already on its way the other way: the media element's error and a rejected play() are one
   // failure seen twice, and retrying it twice would walk the queue's routes twice over.
   if (retrying === loadSeq) return
@@ -651,18 +703,22 @@ let retrying = 0
 let passedOver = 0
 
 function failed(t: Track, e: unknown) {
+  yctrace(`failed id=${t.id} err=${String((e as Error)?.message ?? e)}`)
   player.loading = false
   player.playing = false
   if (e instanceof DOMException && e.name === 'NotAllowedError') {
     toast(tr('Браузер ждёт нажатия: нажми ▶'))
     return
   }
-  // In a plain browser YouTube keeps some tracks' sound to itself (Masaki gets it with yt-dlp): the
-  // queue goes on with the ones that play instead of stopping at each one that won't — five in a
-  // row at most, so a queue where nothing plays doesn't run through to its end.
-  if (t.yt && wantPlay && passedOver < 5 && player.index < player.queue.length - 1) {
+  // A track the service won't hand over must not stop the queue: the listener pressed play on a
+  // playlist, and one track the service keeps to itself is nothing they can act on. YouTube is the
+  // usual one — in a plain browser it keeps some tracks' sound (Masaki gets it with yt-dlp) — but
+  // SoundCloud refuses by account and region just the same, and a queue that stops dead on a still
+  // clock looks exactly like a broken app either way. Five in a row at most, so a queue where
+  // nothing plays doesn't run itself to its end one toast at a time.
+  if (wantPlay && passedOver < 5 && player.index < player.queue.length - 1) {
     passedOver++
-    toast(tr('«%s» не играет в этом браузере — дальше', t.title))
+    toast(tr('«%s» не играет — дальше', t.title))
     next()
     return
   }
@@ -688,7 +744,12 @@ const AHEAD = 2
 // A stream link kept longer than this may have run out: the track is asked for again.
 const FRESH = 20 * 60_000
 
-type Ready = { id: string; el: HTMLAudioElement | null; hls: Hls | null; stream: live.Stream | null; at: number; gone: boolean; done: Promise<void> }
+/**
+ * A track made ready ahead: its sound, the element buffering it, and [found] — the moment the
+ * service has answered, with a link or with a refusal. [done] waits for the buffer as well, which
+ * is not what a listener waiting on the next track should pay for.
+ */
+type Ready = { id: string; el: HTMLAudioElement | null; hls: Hls | null; stream: live.Stream | null; at: number; gone: boolean; done: Promise<void>; found: Promise<void> }
 
 const ahead = new Map<string, Ready>()
 let aheadPlan = 0
@@ -718,7 +779,11 @@ function upcoming(): string[] {
 
 async function planAhead(want: string[]) {
   const plan = ++aheadPlan
-  for (const r of [...ahead.values()]) if (!want.includes(r.id)) letGo(r)
+  // The track that just became the current one is not spare: it is held ready for [loadCurrent],
+  // which takes it a moment later. Dropping it here threw away a stream the services had already
+  // spent seconds finding, and the listener paid for that search again before the sound started.
+  const current = player.queue[player.index]
+  for (const r of [...ahead.values()]) if (!want.includes(r.id) && r.id !== current) letGo(r)
   for (const id of want) {
     if (plan !== aheadPlan) return
     let r = ahead.get(id)
@@ -731,7 +796,17 @@ async function planAhead(want: string[]) {
 }
 
 function prepare(t: Track): Ready {
-  const r: Ready = { id: t.id, el: null, hls: null, stream: null, at: Date.now(), gone: false, done: Promise.resolve() }
+  let told = () => {}
+  const r: Ready = {
+    id: t.id,
+    el: null,
+    hls: null,
+    stream: null,
+    at: Date.now(),
+    gone: false,
+    done: Promise.resolve(),
+    found: new Promise<void>((resolve) => (told = resolve)),
+  }
   ahead.set(t.id, r)
   r.done = (async () => {
     let s: Awaited<ReturnType<typeof live.stream>> = null
@@ -740,6 +815,10 @@ function prepare(t: Track): Ready {
     } catch {
       // Reached, it is asked for again, and the listener hears why it won't play.
     }
+    // The asking is over whatever came back: whoever waits on [found] waits for the service's
+    // answer, not for the buffer behind it.
+    r.stream = s && !('provider' in s) && !s.live ? s : null
+    told()
     if (r.gone) return
     if (!s || 'provider' in s || s.live) {
       letGo(r)
@@ -765,19 +844,21 @@ function prepare(t: Track): Ready {
       return
     }
     // The next one waits until this one has enough to start on, or has failed.
+    yctrace(`prepared id=${t.id} attached`)
     await new Promise<void>((settled) => {
       const timer = setTimeout(settled, 20_000)
       // 'canplay' is enough: what is wanted is a track that can start at once, not one the browser
       // has already buffered to its end. Waiting for the whole of it held up every track behind this
       // one, so the third of a queue was never made ready while the second buffered.
       for (const event of ['canplay', 'canplaythrough', 'error', 'emptied'])
-        el.addEventListener(event, () => (clearTimeout(timer), settled()), { once: true })
+        el.addEventListener(event, () => (yctrace(`prepared id=${t.id} saw ${event}`), clearTimeout(timer), settled()), { once: true })
     })
   })()
   return r
 }
 
 function letGo(r: Ready) {
+  yctrace(`letGo id=${r.id} isAudio=${r.el === audio}`)
   r.gone = true
   if (ahead.get(r.id) === r) ahead.delete(r.id)
   if (!r.el || r.el === audio) return
@@ -787,12 +868,16 @@ function letGo(r: Ready) {
   r.el.load()
 }
 
-/** [id] made ready ahead, taken out of the waiting: null when it isn't, or isn't any more. */
+/**
+ * [id] made ready ahead, taken out of the waiting: null when it isn't, or isn't any more.
+ * An entry whose sound is known but whose element hasn't buffered yet is still worth taking: its
+ * stream is what cost the seconds, and asking the service for it a second time buys nothing.
+ */
 function take(id: string): Ready | null {
   const r = ahead.get(id)
   if (!r) return null
   ahead.delete(id)
-  if (!r.el || Date.now() - r.at > FRESH) {
+  if (Date.now() - r.at > FRESH) {
     letGo(r)
     return null
   }
@@ -805,6 +890,7 @@ function take(id: string): Ready | null {
  * into the one that played until now, the usual way.
  */
 async function takeOver(r: Ready, startAt: number, autoplay: boolean, seq: number): Promise<boolean> {
+  yctrace(`takeOver id=${r.id} seq=${seq} rs=${r.el?.readyState} t=${r.el?.currentTime}`)
   const before = audio
   audio = r.el!
   hls = r.hls
@@ -932,6 +1018,7 @@ export function toggle() {
 /** The next track; [disliked], the one left was disliked — the radio heard that, not a skip. */
 export function next(auto = false, disliked = false) {
   const intent = ++transport
+  yctrace(`next auto=${auto} index=${player.index}/${player.queue.length}`)
   const t = currentTrack()
   if (!t) return
   // A broadcast that ended can't be played again: the next one comes.
