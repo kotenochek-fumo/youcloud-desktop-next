@@ -112,8 +112,10 @@ fn is_playlist(headers: &HeaderMap, path: &str) -> bool {
 /// bytes asked for as a piece are there in a fifth of a second.
 const WINDOW: u64 = 512 * 1024;
 /// How many pieces are on their way at once. The player is waiting on the front of the file, so the
-/// pieces go out together and are handed over in order.
-const WINDOW_AHEAD: usize = 8;
+/// pieces go out together and are handed over in order. Kept small on purpose: the app is making
+/// two more tracks ready behind this one, and YouTube answers an address asking too much of it at
+/// once by slowing every request from it — which is felt as a track that takes half a minute.
+const WINDOW_AHEAD: usize = 4;
 
 /// Whether [host] is one of YouTube's stream hosts.
 fn is_googlevideo(host: &str) -> bool {
