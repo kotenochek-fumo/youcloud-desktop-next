@@ -168,6 +168,15 @@ pub fn run() {
                 data_dir().or_else(|| app.path().app_config_dir().ok()).unwrap_or_else(std::env::temp_dir).join("spotify"),
             );
             let loopback = tauri::async_runtime::block_on(loopback::start(relay.clone(), local.clone(), spotify.clone(), logins.clone(), origins()))?;
+            // The media hosts are opened now, while the window is still being built: the first track
+            // then pays only for its own sound, not for DNS, TCP and TLS to a CDN in front of it.
+            {
+                let hosts = relay.warm_hosts().to_vec();
+                let relay = relay.clone();
+                tauri::async_runtime::spawn(async move {
+                    relay.warm(&hosts).await;
+                });
+            }
             let services = if selftest.is_some() && std::env::var_os("YOUCLOUD_SELFTEST_FIXTURES").is_some() {
                 Services::fixture(&tauri::async_runtime::block_on(selftest::fixtures())?)
             } else {

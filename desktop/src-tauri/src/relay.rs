@@ -15,7 +15,7 @@ use http::{header, HeaderMap, HeaderName, HeaderValue, Method};
 use regex::{Captures, Regex};
 use url::Url;
 
-use crate::policy::Policy;
+use crate::policy::{Policy, Profile};
 
 /// The `/x/` the Worker answers in, and what the site asks under by default.
 pub const PREFIX: &str = "/x/";
@@ -184,6 +184,20 @@ fn with_text(mut reply: Reply, text: String) -> Reply {
     reply
 }
 
+/// [host]'s cheapest ask: its headers, no body. A HEAD answers the same DNS, TCP and TLS a track
+/// will need and leaves nothing to read, so the connection goes back to the pool for that track;
+/// a GET refused with an error page leaves a body behind, and a half-read body is a connection lost.
+fn warm_ask(host: &str, profile: &Profile) -> UpstreamRequest {
+    let mut headers = HeaderMap::new();
+    if let Some(ua) = &profile.ua {
+        headers.insert(header::USER_AGENT, HeaderValue::from_str(ua).unwrap());
+    }
+    if let Some(r) = &profile.referer {
+        headers.insert(header::REFERER, HeaderValue::from_str(r).unwrap());
+    }
+    UpstreamRequest { method: Method::HEAD, url: format!("https://{host}/"), headers, body: None }
+}
+
 /// `host[:port]`, as a URL's `host` (no port when it is the default one).
 fn host_and_port(u: &Url) -> String {
     match (u.host_str(), u.port()) {
@@ -230,6 +244,28 @@ impl Relay {
     /// [req] with no check at all: only a self-test's fixtures on 127.0.0.1 (bridge.rs).
     pub async fn forward_unchecked(&self, req: UpstreamRequest) -> Result<Reply, RelayError> {
         self.upstream.send(req).await.map_err(RelayError::Unreachable)
+    }
+
+    /// The media hosts of [hosts] opened, so the first track from one of them doesn't wait on DNS,
+    /// TCP and TLS in front of its own sound. Every answer is thrown away; what is kept is the
+    /// connection, which the pool hands to the next ask for the same host. A host that answers
+    /// nothing is simply not warmed — this never holds anything up.
+    pub async fn warm(&self, hosts: &[String]) -> usize {
+        let asks: Vec<UpstreamRequest> = hosts
+            .iter()
+            .filter_map(|host| self.policy.profile_of(host).map(|profile| warm_ask(host, profile)))
+            .collect();
+        let settled = futures_util::future::join_all(asks.into_iter().map(|ask| {
+            let upstream = Arc::clone(&self.upstream);
+            async move { upstream.send(ask).await.map(|reply| reply.status).unwrap_or(0) }
+        }))
+        .await;
+        settled.iter().filter(|status| **status > 0).count()
+    }
+
+    /// The hosts worth warming (services.json), each one the relay is allowed to reach.
+    pub fn warm_hosts(&self) -> &[String] {
+        self.policy.warm_hosts()
     }
 
     /// The Worker's `/x/<host>/<path>` contract. [prefix] is the path it is served under;
@@ -404,6 +440,16 @@ impl Reqwest {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(15))
+            // A track's sound comes from a handful of hosts over and over, and a connection dropped
+            // after 90 idle seconds is paid for again in front of the next track. Keep more of them,
+            // and for longer: the cost is a socket, the saving is most of a second per track.
+            .pool_idle_timeout(std::time::Duration::from_secs(600))
+            .pool_max_idle_per_host(8)
+            // An idle HTTP/2 connection to a CDN is dropped by the far end before this tick, so the
+            // app is the one that notices and can open a fresh one quietly rather than on a track.
+            .http2_keep_alive_interval(std::time::Duration::from_secs(30))
+            .http2_keep_alive_while_idle(true)
+            .tcp_nodelay(true)
             .build()
             .expect("http client");
         Reqwest { client }

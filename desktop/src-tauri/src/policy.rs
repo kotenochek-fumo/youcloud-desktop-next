@@ -29,6 +29,15 @@ pub struct Policy {
     /// Response headers that would tie the answer to the service's site rather than ours.
     pub drop: Vec<String>,
     soundcloud_suffixes: Vec<String>,
+    /// Media hosts worth opening before the listener asks for anything (services.json).
+    #[serde(default)]
+    warm: Warm,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Warm {
+    #[serde(default)]
+    hosts: Vec<String>,
 }
 
 fn matches(host: &str, suffixes: &[String]) -> bool {
@@ -46,6 +55,12 @@ impl Policy {
 
     pub fn is_soundcloud(&self, host: &str) -> bool {
         matches(host, &self.soundcloud_suffixes)
+    }
+
+    /// Where to send a cheap ask before the listener needs anything, so the first track doesn't pay
+    /// for DNS, TCP and TLS to a media host in front of its own sound.
+    pub fn warm_hosts(&self) -> &[String] {
+        &self.warm.hosts
     }
 }
 

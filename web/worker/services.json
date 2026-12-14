@@ -126,5 +126,21 @@
     "soundcloud.com",
     "sndcdn.com",
     "soundcloud.cloud"
-  ]
+  ],
+  "warm": {
+    "$comment": "Hosts a track's start waits on: each service's API and the media hosts its sound comes from. A first ask to one of them pays for DNS, TCP and TLS on the app's own client — measured here at 0.6-1.0s, and paid again whenever the idle connection to that host has been dropped. The app sends one empty ask to each while the window is still being built, so the listener's first track pays only for its own sound. Keep it to hosts a track actually needs: a name nothing ever asked for costs a request for nothing.",
+    "hosts": [
+      "api-v2.soundcloud.com",
+      "cf-preview-media.sndcdn.com",
+      "cf-hls-media.sndcdn.com",
+      "cf-media.sndcdn.com",
+      "i1.sndcdn.com",
+      "api.music.yandex.net",
+      "storage.mds.yandex.net",
+      "music.youtube.com",
+      "youtubei.googleapis.com",
+      "spclient.wg.spotify.com",
+      "api.tidal.com"
+    ]
+  }
 }

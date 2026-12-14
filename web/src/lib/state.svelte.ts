@@ -30,6 +30,7 @@ import * as xfade from './crossfade'
 import * as equalizer from './equalizer'
 import * as sleepTimer from './sleepTimer'
 import * as spotifyNative from './spotifyNative'
+import { primeAudioPipeline } from './warmup'
 import * as youtube from './services/youtube'
 import { reason, toast } from './toast.svelte'
 
@@ -637,6 +638,11 @@ async function loadCurrent(autoplay: boolean, startAt = 0, retry = 0, source?: (
     lap(`load seq=${seq} attach ${String(reach(s.url)).slice(0, 110)} hls=${s.hls} preview=${!!s.preview}`)
     hls = attach(audio, s, startAt, (e) => seq === loadSeq && recover(t, e))
     loaded = t.id
+    // The webview lets its output rest between tracks and wakes it slowly — about 0.4 s of a
+    // track's start, paid inside play(). Waking it here happens beside the read of the file's
+    // header, which the element is busy with anyway, so by the time it is known what the element is
+    // holding the output is awake too.
+    if (autoplay) primeAudioPipeline()
     if (autoplay) {
       await readyToPlay(audio)
       // A source that has already said it failed is not asked to play: its error event has sent the
@@ -809,6 +815,9 @@ function prepare(t: Track): Ready {
   }
   ahead.set(t.id, r)
   r.done = (async () => {
+    // Made ready while another track plays, so the webview's output has had time to rest. Waking it
+    // now costs the track nothing and is one thing less to wait on when its turn comes.
+    primeAudioPipeline()
     let s: Awaited<ReturnType<typeof live.stream>> = null
     try {
       s = await live.stream(t)
@@ -902,7 +911,10 @@ async function takeOver(r: Ready, startAt: number, autoplay: boolean, seq: numbe
     if (startAt) audio.currentTime = startAt
     if (autoplay) {
       await readyToPlay(audio)
-      if (seq === loadSeq) await audio.play()
+      if (seq === loadSeq) {
+        await audio.play()
+        yctrace(`takeOver seq=${seq} played t=${Math.round(audio.currentTime * 10) / 10}`)
+      }
     } else player.loading = false
     if (r.stream?.preview) toast(tr('SoundCloud даёт только отрывок этого трека'))
     return true

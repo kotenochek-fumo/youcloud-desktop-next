@@ -4,6 +4,7 @@ import App from './App.svelte'
 import { desktopHost } from './lib/extension'
 import { load as loadExtensions } from './lib/extensions'
 import { installShapes } from './lib/shapes'
+import { warmAudioPipeline } from './lib/warmup'
 // Ready for a Yandex token the extension holds, even before any page asks for a login.
 import './lib/login'
 // Signs in to YouCloud (Supabase) from the saved session and starts telling friends what plays.
@@ -17,6 +18,9 @@ import './lib/scrobble.svelte'
 
 // The shapes covers and pictures morph between (lib/shapes), named once for the whole page.
 installShapes()
+// The webview's audio path opens slowly the first time anything plays; that is paid here, before
+// the listener clicks anything, rather than in front of their first track (lib/warmup.ts).
+warmAudioPipeline()
 
 mount(App, { target: document.getElementById('app')! })
 
