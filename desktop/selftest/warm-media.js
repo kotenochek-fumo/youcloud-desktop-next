@@ -19,7 +19,7 @@
   const one = async (url) => {
     const t = performance.now()
     try {
-      const res = await fetch(url, { cache: 'no-store' })
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12_000) })
       await res.arrayBuffer()
       return Math.round(performance.now() - t)
     } catch (e) {
@@ -38,7 +38,7 @@
     const via = (host) => `${base}/x/${host}/`
     // Warmed by the app at startup (services.json); the control is allowed but nobody opens it.
     const warmed = ['cf-preview-media.sndcdn.com', 'cf-hls-media.sndcdn.com', 'i1.sndcdn.com']
-    const control = ['ws.audioscrobbler.com', 'www.youtube.com', 'api-partner.spotify.com']
+    const control = ['ws.audioscrobbler.com', 'api-partner.spotify.com', 'open.spotify.com']
     for (let i = 0; i < 120; i++) {
       await sleep(250)
       if (document.querySelector('.home') || document.querySelectorAll('.row').length) break

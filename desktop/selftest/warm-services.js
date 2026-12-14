@@ -15,7 +15,7 @@
   const one = async (url) => {
     const t = performance.now()
     try {
-      const res = await fetch(url, { cache: 'no-store' })
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12_000) })
       await res.arrayBuffer()
       return { ms: Math.round(performance.now() - t), status: res.status }
     } catch (e) {
@@ -48,7 +48,7 @@
       check('answered-' + svc, r.status > 0, `${host}: ${r.ms}ms status=${r.status}`)
     }
     // Hosts the relay may reach but nobody opens: what a first ask costs when nothing warmed it.
-    const control = ['ws.audioscrobbler.com', 'www.youtube.com', 'api-partner.spotify.com']
+    const control = ['ws.audioscrobbler.com', 'api-partner.spotify.com', 'open.spotify.com']
     const cold = []
     for (const h of control) cold.push((await one(`${base}/x/${h}/`)).ms)
     const f = mid(warmed)
